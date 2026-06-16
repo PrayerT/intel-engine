@@ -522,28 +522,29 @@ export function CustomizePage() {
     const vp = viewportRef.current
     zoomAround(factor, vp ? vp.clientWidth / 2 : 0, vp ? vp.clientHeight / 2 : 0)
   }, [zoomAround])
-  // 自动适应:ResizeObserver 在开始观察时即回调一次(此时视口已完成布局),且窗口尺寸变化也重适应。
-  // fitView 依赖 [stageW,stageH] → 新图/增删句使其 identity 变化 → 重新 observe → 触发一次适应。
-  // 注:fitView 只改 transform(不改视口尺寸)→ 不会反向触发 RO → 无回环。
-  useEffect(() => {
-    const vp = viewportRef.current
-    if (!vp) return
-    const ro = new ResizeObserver(() => fitView())
-    ro.observe(vp)
-    return () => ro.disconnect()
-  }, [fitView])
-  // 滚轮缩放(围绕光标;非 passive 以便 preventDefault)
-  useEffect(() => {
-    const vp = viewportRef.current
-    if (!vp) return
+  // 始终持有最新 fitView(供回调 ref 里的 RO 调用,避免 stale 闭包)
+  const fitViewRef = useRef(fitView)
+  fitViewRef.current = fitView
+  const vpCleanup = useRef<(() => void) | null>(null)
+  // 回调 ref:视口【真正挂载那一刻】(无论 AnimatePresence 延迟多久)装上 RO(自动适应)+ 滚轮缩放;卸载即清理。
+  // RO 开始观察即回调一次 → 首次自动适应;窗口尺寸变化也重适应。fitView 只改 transform 不改视口尺寸 → 无回环。
+  const setViewportRef = useCallback((el: HTMLDivElement | null) => {
+    vpCleanup.current?.()
+    vpCleanup.current = null
+    viewportRef.current = el
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => fitViewRef.current())
+    ro.observe(el)
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
-      const r = vp.getBoundingClientRect()
+      const r = el.getBoundingClientRect()
       zoomAround(e.deltaY < 0 ? 1.12 : 0.89, e.clientX - r.left, e.clientY - r.top)
     }
-    vp.addEventListener('wheel', onWheel, { passive: false })
-    return () => vp.removeEventListener('wheel', onWheel)
-  }, [zoomAround, graph])
+    el.addEventListener('wheel', onWheel, { passive: false })
+    vpCleanup.current = () => { ro.disconnect(); el.removeEventListener('wheel', onWheel) }
+  }, [zoomAround])
+  // 增删句(图尺寸变化)且视口已挂载时重适应
+  useEffect(() => { fitViewRef.current() }, [stageW, stageH])
   const onPanDown = (e: ReactPointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) return   // 点节点/按钮不触发平移
     panRef.current = { active: true, sx: e.clientX, sy: e.clientY, tx: view.tx, ty: view.ty }
@@ -794,7 +795,7 @@ export function CustomizePage() {
               {graph && (
                 <div className="relative w-full" style={{ height: '74vh', minHeight: 440 }}>
                 <div
-                  ref={viewportRef}
+                  ref={setViewportRef}
                   className="absolute inset-0 overflow-hidden rounded-[14px]"
                   style={{ touchAction: 'none', cursor: 'grab', border: '1px solid rgba(255,255,255,.06)' }}
                   onPointerDown={onPanDown}
