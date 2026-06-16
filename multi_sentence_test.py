@@ -100,3 +100,8 @@ def test_merge_discoveries():
     assert sorted(s["domain"] for s in m["sources"]) == ["a.com", "b.com"]      # domain 去重
     assert sorted(c["url"] for c in m["candidates"]) == ["http://a.com/1", "http://a.com/2", "http://b.com/9"]  # url 去重
     assert "墨西哥" in m["region"] and "美国" in m["region"]                      # region 并集
+
+def test_topic_from_sentences():
+    assert web._topic_from_sentences([]) == ""
+    assert web._topic_from_sentences(["墨西哥鞋子"]) == "墨西哥鞋子"
+    assert web._topic_from_sentences(["墨西哥鞋子", "美国关税", "巴西新能源"]) == "墨西哥鞋子 等3条需求"

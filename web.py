@@ -534,6 +534,12 @@ def api_requirements(email):
     return {"exists": True, "sentences": sentences, "status": status}
 
 
+def _topic_from_sentences(sentences):
+    if not sentences:
+        return ""
+    return sentences[0] if len(sentences) == 1 else f"{sentences[0]} 等{len(sentences)}条需求"
+
+
 def api_dashboard(email):
     """该 email 订阅的真实 Dashboard 数据 -> 映射成前端组件形状的 dict。"""
     if not email or "@" not in email:
@@ -543,6 +549,8 @@ def api_dashboard(email):
         return {"exists": False, "email": email}
     status = (sub["status"] if "status" in sub.keys() else "") or "ready"
     regions = json.loads(sub["regions"]) if sub["regions"] else []
+    sentences = json.loads(sub["sentences"]) if ("sentences" in sub.keys() and sub["sentences"]) else ([sub["query_text"]] if sub["query_text"] else [])
+    topic = _topic_from_sentences(sentences) or sub["query_text"]
     tier = get_tier(email); paid = (tier == "paid")
     expanded = json.loads(sub["expanded"]) if ("expanded" in sub.keys() and sub["expanded"]) else []
     expand_note = (sub["expand_note"] if "expand_note" in sub.keys() else "") or ""
@@ -597,7 +605,7 @@ def api_dashboard(email):
         if t and t.get("milestones"):
             timeline = {"milestones": [{"date": m.get("date", ""), "tier": 4, "title": m.get("title", ""), "sig": m.get("significance", "")} for m in t["milestones"]],
                         "trajectory": t.get("trajectory", "")}
-    return {"exists": True, "email": email, "status": status, "tier": tier, "topic": sub["query_text"],
+    return {"exists": True, "email": email, "status": status, "tier": tier, "topic": topic,
             "regions": regions, "expandNote": expand_note, "expanded": expanded, "intel": intel,
             "sources": sources, "metrics": metrics, "heartbeat": heartbeat, "correlation": correlation, "timeline": timeline}
 
