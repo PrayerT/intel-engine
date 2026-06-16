@@ -89,6 +89,7 @@ npm run build              # 产物 frontend/dist/
 ```
 
 - **后端**:VPS(阿里云海外香港 `47.77.231.76`),`web.py` 跑在 `:80`,`.env` 同目录。经 `intel-api.yisuitec.com` CDN 域名以 HTTPS 对外(CDN 回源 HTTP,边缘终止 TLS,关缓存以保证 `/api/discover*` 实时)。
+- **后端更新流程**(git pull,非 scp):本地改完 `git push` → VPS 上 `cd /root/intel-engine && bash deploy.sh`(拉取 + 安全重启 web.py)。VPS 用只读 deploy key 认证;`.env`/`*.db` 为本地 untracked,`git pull` 不会触碰。
 - **前端**:`npm run build`(`.env.production` 注入 `VITE_API_BASE=https://intel-api.yisuitec.com`)→ 产物同步到 OSS 桶 `intel-engine-web`(cn-hangzhou,静态托管 + ErrorDocument=index.html HttpStatus=200 兜底 SPA 路由)→ `intel.yisuitec.com` CDN 回源该桶。
   ```bash
   cd frontend && npm run build
