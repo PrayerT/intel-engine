@@ -660,7 +660,7 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/subscribe":
             ln = int(self.headers.get("Content-Length", 0)); d = urllib.parse.parse_qs(self.rfile.read(ln).decode("utf-8"))
-            email = d.get("email", [""])[0].strip(); kw = d.get("keywords", [""])[0].strip(); region = d.get("region", ["墨西哥"])[0].strip()
+            email = d.get("email", [""])[0].strip(); kw = d.get("keywords", [""])[0].strip(); region = d.get("region", [""])[0].strip()
             if not (email and "@" in email and kw):
                 self._send(400, page("出错", "<section class=hero><h1>邮箱或关键词无效</h1><a href=/ style='color:var(--accent)'>返回</a></section>")); return
             try:
