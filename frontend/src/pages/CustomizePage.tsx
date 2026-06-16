@@ -522,17 +522,15 @@ export function CustomizePage() {
     const vp = viewportRef.current
     zoomAround(factor, vp ? vp.clientWidth / 2 : 0, vp ? vp.clientHeight / 2 : 0)
   }, [zoomAround])
-  // 新图/增删句后自动适应窗口(rAF 重试,兜住视口尺寸尚未就绪的时机)
+  // 自动适应:ResizeObserver 在开始观察时即回调一次(此时视口已完成布局),且窗口尺寸变化也重适应。
+  // fitView 依赖 [stageW,stageH] → 新图/增删句使其 identity 变化 → 重新 observe → 触发一次适应。
+  // 注:fitView 只改 transform(不改视口尺寸)→ 不会反向触发 RO → 无回环。
   useEffect(() => {
-    let raf = 0
-    let tries = 0
-    const tryFit = () => {
-      const vp = viewportRef.current
-      if (vp && vp.clientWidth && vp.clientHeight) { fitView(); return }
-      if (tries++ < 40) raf = requestAnimationFrame(tryFit)
-    }
-    tryFit()
-    return () => cancelAnimationFrame(raf)
+    const vp = viewportRef.current
+    if (!vp) return
+    const ro = new ResizeObserver(() => fitView())
+    ro.observe(vp)
+    return () => ro.disconnect()
   }, [fitView])
   // 滚轮缩放(围绕光标;非 passive 以便 preventDefault)
   useEffect(() => {
