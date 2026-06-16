@@ -157,6 +157,13 @@ export function layoutGraph(graph: Graph, dims: { w: number; h: number }): Place
       placed.push({ node: n, x, y, originX: x, originY: y, fontSize: fontForRing(0), radius: r, angle: ang })
     })
 
+  // 已放置节点坐标(含根),供子节点查直接父节点作发射源
+  const placedById = new Map<string, { x: number; y: number }>()
+  rootPos.forEach((pos, idx) => {
+    const rid = graph.nodes.find((n) => n.kind === 'root' && n.rootIndex === idx)?.id
+    if (rid) placedById.set(rid, pos)
+  })
+
   const byRing = new Map<string, GraphNode[]>()
   graph.nodes
     .filter((n) => n.kind !== 'root')
@@ -166,33 +173,38 @@ export function layoutGraph(graph: Graph, dims: { w: number; h: number }): Place
       ;(byRing.get(key) as GraphNode[]).push(n)
     })
 
-  byRing.forEach((listNodes, key) => {
-    const rootIndex = Number(key.split('|')[0])
-    const ring = listNodes[0].ring
-    const base = baseAngle(rootIndex)
-    const r = ringRadius(ring)
-    const arc = (rootCount === 1 ? Math.PI * 2 : sectorSpan) * r
-    const cap = Math.max(1, Math.floor(arc / minChord))
-    const origin = rootPos.get(rootIndex) || { x: cx, y: cy }
-    const fill = listNodes.length / cap
-    listNodes.forEach((n, i) => {
-      const overflow = Math.floor(i / cap)
-      const rr = r + overflow * ringGap * 0.45
-      const idxInLayer = i % cap
-      const countInLayer = Math.min(cap, listNodes.length - overflow * cap)
-      let ang: number
-      if (rootCount === 1) {
-        ang = base + (idxInLayer / Math.max(countInLayer, 1)) * Math.PI * 2
-      } else {
-        const t = countInLayer === 1 ? 0.5 : idxInLayer / (countInLayer - 1)
-        ang = base + (t - 0.5) * sectorSpan
-      }
-      const x = cx + rr * Math.cos(ang)
-      const y = cy + rr * Math.sin(ang)
-      const fs = Math.max(11, fontForRing(ring) - (fill > 1 ? (fill - 1) * 0.8 : 0))
-      placed.push({ node: n, x, y, originX: origin.x, originY: origin.y, fontSize: fs, radius: rr, angle: ang })
+  // 按 ring 升序处理:父节点(更内圈)先于子节点放置 → 发射源用【直接父节点】坐标
+  Array.from(byRing.values())
+    .sort((a, b) => a[0].ring - b[0].ring)
+    .forEach((listNodes) => {
+      const rootIndex = listNodes[0].rootIndex
+      const ring = listNodes[0].ring
+      const base = baseAngle(rootIndex)
+      const r = ringRadius(ring)
+      const arc = (rootCount === 1 ? Math.PI * 2 : sectorSpan) * r
+      const cap = Math.max(1, Math.floor(arc / minChord))
+      const fill = listNodes.length / cap
+      listNodes.forEach((n, i) => {
+        const overflow = Math.floor(i / cap)
+        const rr = r + overflow * ringGap * 0.45
+        const idxInLayer = i % cap
+        const countInLayer = Math.min(cap, listNodes.length - overflow * cap)
+        let ang: number
+        if (rootCount === 1) {
+          ang = base + (idxInLayer / Math.max(countInLayer, 1)) * Math.PI * 2
+        } else {
+          const t = countInLayer === 1 ? 0.5 : idxInLayer / (countInLayer - 1)
+          ang = base + (t - 0.5) * sectorSpan
+        }
+        const x = cx + rr * Math.cos(ang)
+        const y = cy + rr * Math.sin(ang)
+        const fs = Math.max(11, fontForRing(ring) - (fill > 1 ? (fill - 1) * 0.8 : 0))
+        const parent = n.parentId ? placedById.get(n.parentId) : undefined
+        const origin = parent || rootPos.get(rootIndex) || { x: cx, y: cy }
+        placed.push({ node: n, x, y, originX: origin.x, originY: origin.y, fontSize: fs, radius: rr, angle: ang })
+        placedById.set(n.id, { x, y })
+      })
     })
-  })
 
   return placed
 }
