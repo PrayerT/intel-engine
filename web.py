@@ -478,6 +478,93 @@ def render_dashboard(email):
                         or (len(fresh) >= 2 and (corr is None or tl is None)))
     return page("我的 Dashboard", body, refresh=8 if pending else 0)
 
+# ===== React Dashboard JSON API(按 email 返回该用户订阅的真实情报) =====
+_TIER_NUM = {"官方": 4, "权威": 3, "地方": 2, "自媒体": 1}
+_NUM_EN = {4: "official", 3: "authority", 2: "local", 1: "self"}
+
+
+def _tier_zh_from_tags(tags):
+    for t in tags:
+        if t.startswith("可信度:"):
+            return t.split(":", 1)[1].strip()
+    return ""
+
+
+def _cat_from_tags(tags):
+    for t in tags:
+        if not t.startswith("可信度:"):
+            return t
+    return ""
+
+
+def api_dashboard(email):
+    """该 email 订阅的真实 Dashboard 数据 -> 映射成前端组件形状的 dict。"""
+    if not email or "@" not in email:
+        return {"exists": False, "error": "invalid_email"}
+    sub = find_sub(email)
+    if not sub:
+        return {"exists": False, "email": email}
+    status = (sub["status"] if "status" in sub.keys() else "") or "ready"
+    regions = json.loads(sub["regions"]) if sub["regions"] else []
+    tier = get_tier(email); paid = (tier == "paid")
+    expanded = json.loads(sub["expanded"]) if ("expanded" in sub.keys() and sub["expanded"]) else []
+    expand_note = (sub["expand_note"] if "expand_note" in sub.keys() else "") or ""
+    sub_id = hashlib.md5(f"email:{email}".encode()).hexdigest()[:12]
+    sc = sdb(); item_ids = [r["item_id"] for r in sc.execute(
+        "SELECT item_id FROM sub_items WHERE sub_id=? ORDER BY rowid DESC", (sub_id,)).fetchall()]; sc.close()
+    if paid and item_ids:                       # 付费: 后台补摘要 + 关联 + 时间轴
+        threading.Thread(target=_enrich_paid, args=(email, sub_id, item_ids[:40], sub["query_text"]), daemon=True).start()
+    conn = db(); intel = []
+    for i, iid in enumerate(item_ids[:40]):
+        r = conn.execute("SELECT item_id,title,summary,so_what,region,tags,source_name,source_url,recency FROM items WHERE item_id=?", (iid,)).fetchone()
+        if not r:
+            continue
+        tags = json.loads(r["tags"]) if r["tags"] else []
+        tnum = _TIER_NUM.get(_tier_zh_from_tags(tags), 2)
+        intel.append({
+            "id": r["item_id"], "cat": _cat_from_tags(tags) or "情报", "tier": tnum,
+            "ageLabel": r["recency"] or "", "ageDays": i, "isNew": i < 3,
+            "title": r["title"] or "", "fact": (r["so_what"] or "") if "so_what" in r.keys() else "",
+            "summary": (r["summary"] or "") if paid else "", "source": r["source_name"] or "", "url": r["source_url"] or "",
+        })
+    conn.close()
+    seen = {}                                    # 信源: 从情报来源去重聚合
+    for it in intel:
+        dom = urllib.parse.urlparse(it["url"]).netloc.lower() if it["url"] else ""
+        if dom.startswith("www."):
+            dom = dom[4:]
+        key = dom or it["source"]
+        if key and key not in seen:
+            seen[key] = {"domain": dom or it["source"], "name": it["source"] or dom, "tier": _NUM_EN.get(it["tier"], "self"), "rss": False}
+    sources = sorted(seen.values(), key=lambda s: {"official": 4, "authority": 3, "local": 2, "self": 1}.get(s["tier"], 1), reverse=True)
+    total = len(intel); off = sum(1 for it in intel if it["tier"] == 4); week_new = sum(1 for it in intel if it["isNew"])
+    n_off = sum(1 for s in sources if s["tier"] == "official"); n_auth = sum(1 for s in sources if s["tier"] == "authority")
+    metrics = [
+        {"value": len(sources), "unit": "个", "label": f"监测信源 · 官方{n_off}·权威{n_auth}"},
+        {"value": total, "unit": "条", "label": "累计情报"},
+        {"value": week_new, "unit": "条", "label": "最新批次", "accent": True},
+        {"value": (round(off * 100 / total) if total else 0), "unit": "%", "label": "官方一手占比"},
+    ]
+    heartbeat = {"lastCrawl": "今日", "next": "明日 09:00", "official": n_off, "authoritative": n_auth, "newCount": week_new}
+    correlation = timeline = None
+    if paid:
+        c = analysis.get_analysis(sub_id, "correlation")
+        if c and c.get("threads"):
+            threads = []
+            for th in c["threads"]:
+                links = [{"label": (intel[idx]["title"] or "")[:14], "to": intel[idx]["id"]}
+                         for idx in (th.get("items") or [])[:4] if isinstance(idx, int) and 0 <= idx < len(intel)]
+                threads.append({"theme": th.get("theme", ""), "insight": th.get("insight", ""), "tier": 3, "links": links})
+            correlation = {"overview": c.get("overview", ""), "threads": threads}
+        t = analysis.get_analysis(sub_id, "timeline")
+        if t and t.get("milestones"):
+            timeline = {"milestones": [{"date": m.get("date", ""), "tier": 4, "title": m.get("title", ""), "sig": m.get("significance", "")} for m in t["milestones"]],
+                        "trajectory": t.get("trajectory", "")}
+    return {"exists": True, "email": email, "status": status, "tier": tier, "topic": sub["query_text"],
+            "regions": regions, "expandNote": expand_note, "expanded": expanded, "intel": intel,
+            "sources": sources, "metrics": metrics, "heartbeat": heartbeat, "correlation": correlation, "timeline": timeline}
+
+
 # ===== 信源发现异步任务(快返回 job_id,后台探活,前端轮询) =====
 _DISC_JOBS = {}
 _DISC_LOCK = threading.Lock()
@@ -543,6 +630,9 @@ class H(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path); qs = urllib.parse.parse_qs(u.query)
         if u.path == "/api/latest":
             self._send(200, json.dumps([{"title": it["title"], "region": it["region"], "summary": it["summary"], "source": it["source_name"], "url": it["source_url"]} for it in items(20)], ensure_ascii=False), "application/json")
+        elif u.path == "/api/dashboard":
+            email = qs.get("email", [""])[0].strip()
+            self._send(200, json.dumps(api_dashboard(email), ensure_ascii=False), "application/json")
         elif u.path == "/api/analyze":
             q = qs.get("q", [""])[0].strip()
             result = analyze_demand(q) if q else {"roots": [], "groups": []}

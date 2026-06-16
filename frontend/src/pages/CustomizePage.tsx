@@ -800,6 +800,7 @@ export function CustomizePage() {
     if (!graph) return
     try {
       const payload = {
+        query: submitted,
         nodes: graph.nodes.map((n) => ({ id: n.id, label: n.label, kind: n.kind, root: n.root })),
         edges: graph.edges,
         mainRoot: graph.mainRoot,

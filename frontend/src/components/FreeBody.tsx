@@ -4,9 +4,10 @@ import { IntelEntry } from './IntelEntry'
 import { LockMask } from './LockMask'
 import { UpgradeCTA } from './UpgradeCTA'
 import { INTEL } from '../data/demo'
+import type { Intel } from '../types'
 
 /** 免费视图主体:维度 chips + 打码样品 + 标题级 feed + 升级 CTA。 */
-export function FreeBody() {
+export function FreeBody({ intel = INTEL }: { intel?: Intel[] }) {
   return (
     <>
       <div className="flex items-center gap-2 flex-wrap mb-5 text-[12px]">
@@ -28,10 +29,10 @@ export function FreeBody() {
 
       <div className="flex items-center justify-between border-b border-line pb-2 mb-1">
         <span className="text-[13px] font-semibold">情报流 · 标题级预览</span>
-        <span className="font-mono text-[12px] text-faint tabular-nums">{INTEL.length} 条</span>
+        <span className="font-mono text-[12px] text-faint tabular-nums">{intel.length} 条</span>
       </div>
       <div>
-        {INTEL.map((it) => (
+        {intel.map((it) => (
           <IntelEntry key={it.id} it={it} free />
         ))}
       </div>

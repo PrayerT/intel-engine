@@ -16,10 +16,10 @@ function Cell({ m }: { m: Metric }) {
 }
 
 /** 获得感数字条 —— 持续兑现付费价值。 */
-export function MetricsBar() {
+export function MetricsBar({ metrics = METRICS }: { metrics?: Metric[] }) {
   return (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-line border border-line rounded-[12px] overflow-hidden my-[18px]">
-      {METRICS.map((m, i) => (
+      {metrics.map((m, i) => (
         <Cell key={i} m={m} />
       ))}
     </div>
