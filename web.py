@@ -95,9 +95,18 @@ def ai_assist(q):
     d = ask_json(prompt) or {}
     return d.get("intent", ""), [t for t in (d.get("terms") or []) if isinstance(t, str)][:6]
 
+def _clean_sentences(sentences):
+    out, seen = [], set()
+    for s in (sentences or []):
+        if isinstance(s, str):
+            s = s.strip()
+            if s and s not in seen:
+                seen.add(s); out.append(s)
+    return out
+
 def find_sub(email):
     try:
-        c = sdb(); r = c.execute("SELECT regions,keywords,query_text,emb,status,expanded,expand_note FROM subs WHERE channel='email' AND user_addr=?", (email,)).fetchone(); c.close(); return r
+        c = sdb(); r = c.execute("SELECT regions,keywords,query_text,emb,status,expanded,expand_note,sentences FROM subs WHERE channel='email' AND user_addr=?", (email,)).fetchone(); c.close(); return r
     except Exception:
         return None
 
@@ -108,13 +117,15 @@ def get_tier(email):
     except Exception:
         return "free"
 
-def save_sub(email, region, keywords_text):
-    text = f"{region} {keywords_text}".strip(); emb = embed(text)
+def save_sub(email, region, sentences):
+    """sentences: list[str](去空白去重,无上限)。query_text=换行拼接(派生),供 embed/topic/抓取。"""
+    sentences = _clean_sentences(sentences)
+    query_text = "\n".join(sentences); emb = embed(query_text)
     sid = hashlib.md5(f"email:{email}".encode()).hexdigest()[:12]
     c = sdb()
-    c.execute("CREATE TABLE IF NOT EXISTS subs(sub_id TEXT PRIMARY KEY, channel TEXT, user_addr TEXT, regions TEXT, keywords TEXT, query_text TEXT, emb TEXT, status TEXT, expanded TEXT, expand_note TEXT, last_crawl REAL, UNIQUE(channel,user_addr))")
-    c.execute("INSERT OR REPLACE INTO subs(sub_id,channel,user_addr,regions,keywords,query_text,emb,status,expanded,expand_note,last_crawl) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-              (sid, "email", email, json.dumps([region], ensure_ascii=False), json.dumps(keywords_text.split(), ensure_ascii=False), text, json.dumps(emb), "pending", "", "", None))
+    c.execute("CREATE TABLE IF NOT EXISTS subs(sub_id TEXT PRIMARY KEY, channel TEXT, user_addr TEXT, regions TEXT, keywords TEXT, query_text TEXT, emb TEXT, status TEXT, expanded TEXT, expand_note TEXT, last_crawl REAL, sentences TEXT, UNIQUE(channel,user_addr))")
+    c.execute("INSERT OR REPLACE INTO subs(sub_id,channel,user_addr,regions,keywords,query_text,emb,status,expanded,expand_note,last_crawl,sentences) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+              (sid, "email", email, json.dumps([region], ensure_ascii=False), json.dumps(query_text.split(), ensure_ascii=False), query_text, json.dumps(emb), "pending", "", "", None, json.dumps(sentences, ensure_ascii=False)))
     c.commit(); c.close()
 
 def match(sub_emb, regions, topk=24):

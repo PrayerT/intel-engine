@@ -41,3 +41,14 @@ def test_analyze_demand_empty(monkeypatch):
     monkeypatch.setattr(backends, "ask_tool", lambda *a, **k: {})
     out = backends.analyze_demand("随便")
     assert out == {"roots": [], "groups": []}
+
+def test_save_and_find_sub_sentences(monkeypatch, tmp_path):
+    monkeypatch.setattr(web, "DB", str(tmp_path / "radar.db"))
+    monkeypatch.setattr(web, "SUBS_DB", str(tmp_path / "subs.db"))
+    monkeypatch.setattr(web, "embed", lambda t: [0.1, 0.2, 0.3])
+    sents = ["我想做墨西哥的鞋子市场", "还想看美国的关税政策"]
+    web.save_sub("u@x.com", "", sents)
+    row = web.find_sub("u@x.com")
+    import json
+    assert json.loads(row["sentences"]) == sents
+    assert row["query_text"] == "\n".join(sents)   # query_text 为派生拼接
