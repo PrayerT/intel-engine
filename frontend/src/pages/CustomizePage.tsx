@@ -449,6 +449,7 @@ export function CustomizePage() {
     clearTimers()
     setAdding(v); setKw(''); setRevealRing(0)
     const land = (data: AIData) => {
+      clearTimers()   // analyze 快速返回时,清掉待执行的 shred→clean 计时器,避免把 reveal/web 打回 clean
       cacheRef.current.set(v, data)
       setSentences((prev) => prev.includes(v) ? prev : [...prev, v])
       setCacheVer((x) => x + 1)
@@ -499,6 +500,12 @@ export function CustomizePage() {
   /* 像素布局 */
   const placed = useMemo<PlacedNode[]>(() => (graph ? layoutGraph(graph, stage) : []), [graph, stage])
   const posById = useMemo(() => { const m = new Map<string, { x: number; y: number }>(); placed.forEach((p) => m.set(p.node.id, { x: p.x, y: p.y })); return m }, [placed])
+  // 当前可见节点(逐圈 reveal 门控):旧节点恒显;新节点需 ring<=revealRing。边须两端皆可见才画。
+  const visibleIds = useMemo(() => {
+    const s = new Set<string>()
+    placed.forEach((p) => { if (prevIdsRef.current.has(p.node.id) || p.node.ring <= revealRing) s.add(p.node.id) })
+    return s
+  }, [placed, revealRing])
 
   /* hover 邻居高亮 */
   const neighborIds = useMemo(() => {
@@ -711,7 +718,7 @@ export function CustomizePage() {
                         style={{ background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.1)' }}>
                         <span className="text-[13px]" style={{ color: 'rgba(255,255,255,.85)' }}>{s}</span>
                         <button type="button" onClick={() => deleteSentence(s)} aria-label="删除这条需求"
-                          className="shrink-0 text-[12px] cursor-pointer" style={{ color: 'rgba(255,255,255,.4)' }}>🗑</button>
+                          className="shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center text-[14px] cursor-pointer" style={{ color: 'rgba(255,255,255,.4)' }}>🗑</button>
                       </div>
                     ))}
                   </div>
@@ -772,8 +779,7 @@ export function CustomizePage() {
 
                     {/* 边层 */}
                     {graph.edges.map((e, i) => {
-                      const toNew = !prevIdsRef.current.has(e.to)
-                      if (toNew && e.ring > revealRing) return null
+                      if (!visibleIds.has(e.from) || !visibleIds.has(e.to)) return null
                       const a = posById.get(e.from); const b = posById.get(e.to)
                       if (!a || !b) return null
                       const involved = !neighborIds || (neighborIds.has(e.from) && neighborIds.has(e.to))
