@@ -52,3 +52,13 @@ def test_save_and_find_sub_sentences(monkeypatch, tmp_path):
     import json
     assert json.loads(row["sentences"]) == sents
     assert row["query_text"] == "\n".join(sents)   # query_text 为派生拼接
+
+def test_parse_sentences():
+    # 新前端: sentences 换行分隔
+    d = {"sentences": ["墨西哥鞋子\n美国关税\n  \n墨西哥鞋子"]}
+    assert web._parse_sentences(d) == ["墨西哥鞋子", "美国关税"]
+    # 向后兼容: 只有旧的单 keywords
+    d2 = {"keywords": ["鞋类 关税 进口"]}
+    assert web._parse_sentences(d2) == ["鞋类 关税 进口"]
+    # 都没有
+    assert web._parse_sentences({}) == []

@@ -104,6 +104,13 @@ def _clean_sentences(sentences):
                 seen.add(s); out.append(s)
     return out
 
+def _parse_sentences(form):
+    """从 POST 表单(parse_qs 结果, 值为列表)取句子列表。新: sentences(换行分隔); 回退: keywords。"""
+    raw = (form.get("sentences", [""])[0] or "").strip()
+    if raw:
+        return _clean_sentences(raw.split("\n"))
+    return _clean_sentences([(form.get("keywords", [""])[0] or "").strip()])
+
 def find_sub(email):
     try:
         c = sdb(); r = c.execute("SELECT regions,keywords,query_text,emb,status,expanded,expand_note,sentences FROM subs WHERE channel='email' AND user_addr=?", (email,)).fetchone(); c.close(); return r
@@ -671,13 +678,14 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/subscribe":
             ln = int(self.headers.get("Content-Length", 0)); d = urllib.parse.parse_qs(self.rfile.read(ln).decode("utf-8"))
-            email = d.get("email", [""])[0].strip(); kw = d.get("keywords", [""])[0].strip(); region = d.get("region", [""])[0].strip()
-            if not (email and "@" in email and kw):
-                self._send(400, page("出错", "<section class=hero><h1>邮箱或关键词无效</h1><a href=/ style='color:var(--accent)'>返回</a></section>")); return
+            email = d.get("email", [""])[0].strip(); region = d.get("region", [""])[0].strip()
+            sentences = _parse_sentences(d)
+            if not (email and "@" in email and sentences):
+                self._send(400, page("出错", "<section class=hero><h1>邮箱或需求无效</h1><a href=/ style='color:var(--accent)'>返回</a></section>")); return
             try:
-                save_sub(email, region, kw)
-                # 异步触发: 脑暴关键词 -> 定向爬取 -> 入库(后台线程, 不阻塞响应)
-                threading.Thread(target=populate_sub, args=(email, f"{region} {kw}"), daemon=True).start()
+                save_sub(email, region, sentences)
+                query_text = "\n".join(sentences)
+                threading.Thread(target=populate_sub, args=(email, query_text), daemon=True).start()
             except Exception as e:
                 self._send(500, page("出错", f"<section class=hero><h1>保存失败</h1><p>{html.escape(str(e)[:80])}</p></section>")); return
             self._send(200, "<!doctype html><meta charset=utf-8><meta http-equiv=refresh content='0;url=/dashboard?email=" + urllib.parse.quote(email) + "'>")
