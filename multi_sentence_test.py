@@ -13,3 +13,31 @@ def test_subs_has_sentences_column(monkeypatch, tmp_path):
     cols = [r[1] for r in c.execute("PRAGMA table_info(subs)").fetchall()]
     c.close()
     assert "sentences" in cols
+
+import backends
+
+def test_analyze_demand_ring_structure(monkeypatch):
+    canned = {
+        "roots": ["墨西哥", "鞋子", "墨西哥"],  # 含重复,验证去重
+        "groups": [
+            {"root": "墨西哥",
+             "rings": [["DOF公报", "海关", "海关"], ["LIGIE税率", ""]],  # 含重复/空,验证清洗
+             "blindspots": ["IMMEX"]},
+            {"root": "鞋子", "rings": [["鞋类"]], "blindspots": []},
+            {"root": "", "rings": [["x"]], "blindspots": []},  # 空 root,验证丢弃
+        ],
+    }
+    monkeypatch.setattr(backends, "ask_tool", lambda *a, **k: canned)
+    out = backends.analyze_demand("我想做墨西哥的鞋子市场")
+    assert out["roots"] == ["墨西哥", "鞋子"]
+    assert len(out["groups"]) == 2
+    g0 = out["groups"][0]
+    assert g0["root"] == "墨西哥"
+    assert g0["rings"] == [["DOF公报", "海关"], ["LIGIE税率"]]   # 去重 + 去空
+    assert g0["blindspots"] == ["IMMEX"]
+    assert len(out["groups"][1]["rings"]) == 1                  # 圈数可变,LLM 决定
+
+def test_analyze_demand_empty(monkeypatch):
+    monkeypatch.setattr(backends, "ask_tool", lambda *a, **k: {})
+    out = backends.analyze_demand("随便")
+    assert out == {"roots": [], "groups": []}
