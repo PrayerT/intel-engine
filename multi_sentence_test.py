@@ -85,3 +85,18 @@ def test_api_requirements_legacy_row(monkeypatch, tmp_path):
     c.commit(); c.close()
     out = web.api_requirements("old@x.com")
     assert out["sentences"] == ["墨西哥 鞋子"]
+
+import pipeline
+
+def test_merge_discoveries():
+    discs = [
+        {"region": "墨西哥", "sources": [{"domain": "a.com", "name": "A"}],
+         "candidates": [{"url": "http://a.com/1"}, {"url": "http://a.com/2"}]},
+        {"region": "美国", "sources": [{"domain": "a.com", "name": "A2"}, {"domain": "b.com", "name": "B"}],
+         "candidates": [{"url": "http://a.com/1"}, {"url": "http://b.com/9"}]},
+        {"region": "墨西哥", "sources": [], "candidates": []},
+    ]
+    m = pipeline._merge_discoveries(discs)
+    assert sorted(s["domain"] for s in m["sources"]) == ["a.com", "b.com"]      # domain 去重
+    assert sorted(c["url"] for c in m["candidates"]) == ["http://a.com/1", "http://a.com/2", "http://b.com/9"]  # url 去重
+    assert "墨西哥" in m["region"] and "美国" in m["region"]                      # region 并集
