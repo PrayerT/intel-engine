@@ -603,10 +603,10 @@ export function CustomizePage() {
 
   /* ---------------------------------------------------------------- 渲染 */
   return (
-    <div className="flex min-h-[100dvh] flex-col overflow-x-hidden bg-night" style={{ color: '#fff' }}>
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-night" style={{ color: '#fff' }}>
       <Header />
 
-      <main className="relative flex flex-1 flex-col">
+      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* 顶部步骤指示条(情报终端 HUD) */}
         <div className="w-full border-b" style={{ borderColor: 'rgba(255,255,255,.08)' }}>
           <div className="mx-auto flex w-full max-w-[1120px] items-center gap-2.5 px-6 py-3">
@@ -745,55 +745,61 @@ export function CustomizePage() {
           {block === 'graph' && (
             <motion.section
               key="block-graph"
-              className="flex flex-1 flex-col items-center px-4 pb-10"
+              className="flex min-h-0 flex-1 flex-row gap-3 overflow-hidden px-4 pb-3"
               initial={reduced ? false : { opacity: 0, filter: 'blur(3px)' }}
               animate={{ opacity: 1, filter: 'blur(0px)' }}
               exit={reduced ? { opacity: 0 } : { opacity: 0 }}
               transition={crossfade}
             >
-              <div className="mb-2 mt-2 text-center">
-                <div
-                  className="mb-1.5 font-mono text-[11px] tracking-[0.2em]"
-                  style={{ color: 'rgba(255,255,255,.4)' }}
-                >
-                  {phase === 'reveal' ? 'NET · 逐圈发射 · 情报网络生长中' : 'NET · 关键词情报网络'}
+              {/* 左栏:需求列表 + 操作(一屏内;列表过多则自身滚动) */}
+              <aside className="flex w-[300px] shrink-0 flex-col gap-2.5 pt-2">
+                <div className="font-mono text-[11px] tracking-[0.2em]" style={{ color: 'rgba(255,255,255,.42)' }}>
+                  我的需求 · {sentences.length} 条
                 </div>
-                <p className="text-[13px]" style={{ color: 'rgba(255,255,255,.55)' }}>
-                  亮绿为根词、白色为扩展、
-                  <span style={{ color: 'var(--color-amber)' }}>琥珀为你没想到的高相关盲点</span>
-                  ;虚线越密 = 关联越强,悬停可高亮脉络。
-                </p>
-              </div>
-
-              {/* 句子列表管理面板(web / reveal 阶段) */}
-              {(phase === 'web' || phase === 'reveal') && (
-                <div className="w-full max-w-[760px] mx-auto mb-3">
-                  <div className="mb-2 font-mono text-[11px] tracking-[0.2em]" style={{ color: 'rgba(255,255,255,.42)' }}>
-                    我的需求 · {sentences.length} 条
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    {sentences.map((s) => (
-                      <div key={s} className="flex items-center justify-between gap-2 rounded-[10px] px-3 py-2"
-                        style={{ background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.1)' }}>
-                        <span className="text-[13px]" style={{ color: 'rgba(255,255,255,.85)' }}>{s}</span>
-                        <button type="button" onClick={() => deleteSentence(s)} aria-label="删除这条需求"
-                          className="shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center text-[14px] cursor-pointer" style={{ color: 'rgba(255,255,255,.4)' }}>🗑</button>
-                      </div>
-                    ))}
-                  </div>
-                  <form onSubmit={(e) => { e.preventDefault(); addSentence(kw) }} className="mt-2 flex items-center gap-2">
-                    <input value={kw} onChange={(e) => setKw(e.target.value)} placeholder="再加一句需求…"
-                      className="min-w-0 flex-1 rounded-full px-4 py-2.5 text-[14px] outline-none"
-                      style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.16)', color: '#fff' }} />
-                    <button type="submit" disabled={!kw.trim()} className="shrink-0 rounded-full px-4 py-2.5 text-[13px] font-medium disabled:opacity-40"
-                      style={{ background: 'var(--color-brand)', color: '#fff' }}>➕ 添加</button>
-                  </form>
+                <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-1">
+                  {sentences.map((s) => (
+                    <div key={s} className="flex shrink-0 items-center justify-between gap-2 rounded-[10px] px-3 py-2"
+                      style={{ background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.1)' }}>
+                      <span className="text-[13px] leading-snug" style={{ color: 'rgba(255,255,255,.85)' }}>{s}</span>
+                      <button type="button" onClick={() => deleteSentence(s)} aria-label="删除这条需求"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center text-[14px] cursor-pointer" style={{ color: 'rgba(255,255,255,.4)' }}>🗑</button>
+                    </div>
+                  ))}
                 </div>
-              )}
+                <form onSubmit={(e) => { e.preventDefault(); addSentence(kw) }} className="flex items-center gap-2">
+                  <input value={kw} onChange={(e) => setKw(e.target.value)} placeholder="再加一句需求…"
+                    className="min-w-0 flex-1 rounded-full px-4 py-2.5 text-[14px] outline-none"
+                    style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.16)', color: '#fff' }} />
+                  <button type="submit" disabled={!kw.trim()} aria-label="添加" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[16px] font-medium disabled:opacity-40"
+                    style={{ background: 'var(--color-brand)', color: '#fff' }}>＋</button>
+                </form>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10.5px]" style={{ color: 'rgba(255,255,255,.5)' }}>
+                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--color-brandd)' }} /> 根词</span>
+                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: 'rgba(255,255,255,.5)' }} /> 扩展</span>
+                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--color-amber)' }} /> 盲点</span>
+                </div>
+                <div className="flex flex-col gap-2 pt-0.5">
+                  <button type="button" onClick={save} disabled={busy || !sentences.length}
+                    className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-full px-5 font-medium transition-colors disabled:opacity-60"
+                    style={{ background: 'var(--color-brand)', color: '#fff' }}>
+                    <FloppyDisk size={17} weight="bold" />
+                    {busy ? '保存中…' : '保存我的雷达 →'}
+                  </button>
+                  <button type="button"
+                    onClick={() => { clearTimers(); setSentences([]); cacheRef.current.clear(); setCacheVer((v) => v + 1); prevIdsRef.current = new Set(); setRevealRing(0); setPhase('idle') }}
+                    className="inline-flex cursor-pointer items-center justify-center gap-1.5 py-1 text-[13px]" style={{ color: 'rgba(255,255,255,.55)' }}>
+                    <ArrowCounterClockwise size={14} weight="bold" /> 重新开始
+                  </button>
+                </div>
+              </aside>
 
-              {/* 网状图舞台(可缩放/平移视口 + 控制条) */}
-              {graph && (
-                <div className="relative w-full" style={{ height: '74vh', minHeight: 440 }}>
+              {/* 右栏:雷达(标题浮层 + 可缩放视口 + 控制条) */}
+              <div className="relative min-h-0 flex-1">
+                <div className="pointer-events-none absolute inset-x-0 top-1 z-10 text-center font-mono text-[10.5px] tracking-[0.18em]" style={{ color: 'rgba(255,255,255,.4)' }}>
+                  {phase === 'reveal' ? 'NET · 逐圈发射 · 生长中' : 'NET · 关键词情报网络'} · <span style={{ color: 'var(--color-brandd)' }}>绿根词</span> / 白扩展 / <span style={{ color: 'var(--color-amber)' }}>琥珀盲点</span>
+                </div>
+
+                {/* 可缩放/平移视口(填满右栏) */}
                 <div
                   ref={setViewportRef}
                   className="absolute inset-0 overflow-hidden rounded-[14px]"
@@ -849,7 +855,7 @@ export function CustomizePage() {
                     <line x1={cx} y1={cy - radius} x2={cx} y2={cy + radius} stroke="rgba(255,255,255,.04)" strokeWidth={1} />
 
                     {/* 边层 */}
-                    {graph.edges.map((e, i) => {
+                    {(graph?.edges || []).map((e, i) => {
                       if (!visibleIds.has(e.from) || !visibleIds.has(e.to)) return null
                       const a = posById.get(e.from); const b = posById.get(e.to)
                       if (!a || !b) return null
@@ -893,7 +899,7 @@ export function CustomizePage() {
                       RADAR
                     </div>
                     <div className="font-disp text-[15px]" style={{ color: 'rgba(255,255,255,.48)' }}>
-                      {graph.mainRoot}
+                      {graph?.mainRoot}
                     </div>
                   </div>
                 </div>
@@ -910,67 +916,7 @@ export function CustomizePage() {
                   <button type="button" onClick={fitView} className="flex h-8 items-center rounded-full px-2.5 text-[12px] cursor-pointer hover:bg-white/10" style={{ color: 'rgba(255,255,255,.85)' }}>适应</button>
                 </div>
                 </div>
-              )}
-
-              {/* 图例 */}
-              <div
-                className="mb-7 mt-1 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 font-mono text-[11px]"
-                style={{ color: 'rgba(255,255,255,.5)' }}
-              >
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--color-brandd)' }} /> 根词
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: 'rgba(255,255,255,.5)' }} /> 扩展词
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--color-amber)' }} /> 隐藏盲点
-                </span>
-              </div>
-
-              {/* 保存 / 重置 */}
-              <AnimatePresence>
-                {phase === 'web' && (
-                  <motion.div
-                    className="flex flex-wrap items-center justify-center gap-4"
-                    initial={reduced ? false : { opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-                  >
-                    <button
-                      type="button"
-                      onClick={save}
-                      disabled={busy || !sentences.length}
-                      className="inline-flex min-h-[48px] cursor-pointer items-center gap-2 rounded-full px-7 font-medium transition-colors disabled:opacity-60"
-                      style={{ background: 'var(--color-brand)', color: '#fff' }}
-                      onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-brandh)' }}
-                      onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--color-brand)' }}
-                    >
-                      <FloppyDisk size={18} weight="bold" />
-                      {busy ? '保存中…' : '保存我的雷达 →'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearTimers()
-                        setSentences([])
-                        cacheRef.current.clear()
-                        setCacheVer((v) => v + 1)
-                        prevIdsRef.current = new Set()
-                        setRevealRing(0)
-                        setPhase('idle')
-                      }}
-                      className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 px-4 text-[14px]"
-                      style={{ color: 'rgba(255,255,255,.6)' }}
-                    >
-                      <ArrowCounterClockwise size={15} weight="bold" />
-                      重新开始
-                    </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </motion.section>
+              </motion.section>
           )}
         </AnimatePresence>
       </main>
