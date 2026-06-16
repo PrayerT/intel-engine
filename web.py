@@ -31,7 +31,7 @@ def _ensure_schema():
         pass
     try:
         c = sqlite3.connect(SUBS_DB)
-        for col in ("status TEXT", "expanded TEXT", "expand_note TEXT", "last_crawl REAL"):
+        for col in ("status TEXT", "expanded TEXT", "expand_note TEXT", "last_crawl REAL", "sentences TEXT"):
             try:
                 c.execute(f"ALTER TABLE subs ADD COLUMN {col}"); c.commit()
             except Exception:
