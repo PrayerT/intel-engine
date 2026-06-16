@@ -203,23 +203,28 @@ def _clean_words(arr, n):
 
 def analyze_demand(sentence):
     """把外贸需求解析成关键词情报网络(自定圈数): roots + 每个 root 的 rings(变长) + blindspots。
-    返回 {"roots":[...], "groups":[{"root","rings":[[...]],"blindspots":[...]}]}; 失败返回空结构。"""
-    d = ask_tool(_ANALYZE.format(sentence=(sentence or "")[:200]),
-                 "build_keyword_network", "构建外贸需求的关键词情报网络(自定圈数)", _ANALYZE_SCHEMA) or {}
-    roots = _clean_words(d.get("roots"), 8)
-    groups = []
-    for g in (d.get("groups") or []):
-        if not isinstance(g, dict):
-            continue
-        root = (g.get("root") or "").strip()
-        if not root:
-            continue
-        rings = []
-        for r in (g.get("rings") or []):
-            cw = _clean_words(r, 6)
-            if cw:
-                rings.append(cw)
-        groups.append({"root": root, "rings": rings, "blindspots": _clean_words(g.get("blindspots"), 8)})
+    返回 {"roots":[...], "groups":[{"root","rings":[[...]],"blindspots":[...]}]}; 失败返回空结构。
+    偶发空返回(tool-call 瞬时失败)时降温重试一次,降低前端退回本地预设的概率。"""
+    prompt = _ANALYZE.format(sentence=(sentence or "")[:200])
+    roots, groups = [], []
+    for temp in (0.3, 0.0):
+        d = ask_tool(prompt, "build_keyword_network", "构建外贸需求的关键词情报网络(自定圈数)", _ANALYZE_SCHEMA, temperature=temp) or {}
+        roots = _clean_words(d.get("roots"), 8)
+        groups = []
+        for g in (d.get("groups") or []):
+            if not isinstance(g, dict):
+                continue
+            root = (g.get("root") or "").strip()
+            if not root:
+                continue
+            rings = []
+            for r in (g.get("rings") or []):
+                cw = _clean_words(r, 6)
+                if cw:
+                    rings.append(cw)
+            groups.append({"root": root, "rings": rings, "blindspots": _clean_words(g.get("blindspots"), 8)})
+        if groups:                 # 拿到有效结果即返回;空则降温重试一次
+            break
     return {"roots": roots, "groups": groups}
 
 
