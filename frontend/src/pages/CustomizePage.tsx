@@ -522,8 +522,18 @@ export function CustomizePage() {
     const vp = viewportRef.current
     zoomAround(factor, vp ? vp.clientWidth / 2 : 0, vp ? vp.clientHeight / 2 : 0)
   }, [zoomAround])
-  // 新图(或增删句)后自动适应窗口
-  useEffect(() => { fitView() }, [fitView])
+  // 新图/增删句后自动适应窗口(rAF 重试,兜住视口尺寸尚未就绪的时机)
+  useEffect(() => {
+    let raf = 0
+    let tries = 0
+    const tryFit = () => {
+      const vp = viewportRef.current
+      if (vp && vp.clientWidth && vp.clientHeight) { fitView(); return }
+      if (tries++ < 40) raf = requestAnimationFrame(tryFit)
+    }
+    tryFit()
+    return () => cancelAnimationFrame(raf)
+  }, [fitView])
   // 滚轮缩放(围绕光标;非 passive 以便 preventDefault)
   useEffect(() => {
     const vp = viewportRef.current
