@@ -62,3 +62,26 @@ def test_parse_sentences():
     assert web._parse_sentences(d2) == ["鞋类 关税 进口"]
     # 都没有
     assert web._parse_sentences({}) == []
+
+def test_api_requirements(monkeypatch, tmp_path):
+    monkeypatch.setattr(web, "DB", str(tmp_path / "radar.db"))
+    monkeypatch.setattr(web, "SUBS_DB", str(tmp_path / "subs.db"))
+    monkeypatch.setattr(web, "embed", lambda t: [0.0])
+    # 无订阅
+    assert web.api_requirements("none@x.com") == {"exists": False, "sentences": [], "status": ""}
+    # 有订阅
+    web.save_sub("u@x.com", "", ["墨西哥鞋子", "美国关税"])
+    out = web.api_requirements("u@x.com")
+    assert out["exists"] is True
+    assert out["sentences"] == ["墨西哥鞋子", "美国关税"]
+    assert out["status"] == "pending"
+
+def test_api_requirements_legacy_row(monkeypatch, tmp_path):
+    # 旧行 sentences 为空 → 用 query_text 兜底成单元素列表
+    monkeypatch.setattr(web, "SUBS_DB", str(tmp_path / "subs.db"))
+    c = __import__("sqlite3").connect(str(tmp_path / "subs.db"))
+    c.execute("CREATE TABLE subs(sub_id TEXT PRIMARY KEY, channel TEXT, user_addr TEXT, regions TEXT, keywords TEXT, query_text TEXT, emb TEXT, status TEXT, expanded TEXT, expand_note TEXT, last_crawl REAL, sentences TEXT, UNIQUE(channel,user_addr))")
+    c.execute("INSERT INTO subs(sub_id,channel,user_addr,query_text,status) VALUES('x','email','old@x.com','墨西哥 鞋子','ready')")
+    c.commit(); c.close()
+    out = web.api_requirements("old@x.com")
+    assert out["sentences"] == ["墨西哥 鞋子"]

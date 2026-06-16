@@ -515,6 +515,25 @@ def _cat_from_tags(tags):
     return ""
 
 
+def api_requirements(email):
+    """轻量: 该 email 订阅的句子列表 + 状态, 供定制页回填(不触发任何抓取/增益)。"""
+    if not email or "@" not in email:
+        return {"exists": False, "sentences": [], "status": ""}
+    sub = find_sub(email)
+    if not sub:
+        return {"exists": False, "sentences": [], "status": ""}
+    sentences = []
+    if "sentences" in sub.keys() and sub["sentences"]:
+        try:
+            sentences = json.loads(sub["sentences"]) or []
+        except Exception:
+            sentences = []
+    if not sentences and sub["query_text"]:
+        sentences = [sub["query_text"]]   # 旧行兜底
+    status = (sub["status"] if "status" in sub.keys() else "") or ""
+    return {"exists": True, "sentences": sentences, "status": status}
+
+
 def api_dashboard(email):
     """该 email 订阅的真实 Dashboard 数据 -> 映射成前端组件形状的 dict。"""
     if not email or "@" not in email:
@@ -651,6 +670,9 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/dashboard":
             email = qs.get("email", [""])[0].strip()
             self._send(200, json.dumps(api_dashboard(email), ensure_ascii=False), "application/json")
+        elif u.path == "/api/requirements":
+            email = qs.get("email", [""])[0].strip()
+            self._send(200, json.dumps(api_requirements(email), ensure_ascii=False), "application/json")
         elif u.path == "/api/analyze":
             q = qs.get("q", [""])[0].strip()
             result = analyze_demand(q) if q else {"roots": [], "groups": []}
