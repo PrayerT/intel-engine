@@ -407,7 +407,6 @@ export function CustomizePage() {
 
   const [focus, setFocus] = useState<string | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
-  const [stage, setStage] = useState({ w: 720, h: 540 })
   const timers = useRef<number[]>([])
   const clearTimers = useCallback(() => { timers.current.forEach((t) => window.clearTimeout(t)); timers.current = [] }, [])
   useEffect(() => () => clearTimers(), [clearTimers])
@@ -488,17 +487,11 @@ export function CustomizePage() {
   const tokens = useMemo(() => (adding ? segment(adding) : []), [adding])
   const shards = useMemo(() => (tokens.length ? buildShards(tokens) : []), [tokens])
 
-  /* 网状图容器测量 */
-  useEffect(() => {
-    const el = stageRef.current
-    if (!el) return
-    const ro = new ResizeObserver((entries) => { const r = entries[0]?.contentRect; if (r) setStage({ w: r.width, h: r.height }) })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [phase])
-
-  /* 像素布局 */
-  const placed = useMemo<PlacedNode[]>(() => (graph ? layoutGraph(graph, stage) : []), [graph, stage])
+  /* 像素布局(零重叠;画布尺寸由布局自身反推,不依赖容器测量 → 无反馈环) */
+  const layout = useMemo(() => (graph ? layoutGraph(graph) : { nodes: [] as PlacedNode[], width: 640, height: 640 }), [graph])
+  const placed = layout.nodes
+  const stageW = layout.width
+  const stageH = layout.height
   const posById = useMemo(() => { const m = new Map<string, { x: number; y: number }>(); placed.forEach((p) => m.set(p.node.id, { x: p.x, y: p.y })); return m }, [placed])
   // 当前可见节点(逐圈 reveal 门控):旧节点恒显;新节点需 ring<=revealRing。边须两端皆可见才画。
   const visibleIds = useMemo(() => {
@@ -537,12 +530,10 @@ export function CustomizePage() {
     ? { duration: 0 }
     : { duration: 0.55, ease: [0.16, 1, 0.3, 1] as const }
 
-  /* 几何常量(用于 SVG 参考圆/准星) */
-  const cx = stage.w / 2
-  const cy = stage.h / 2
-  const radius = Math.max(120, Math.min(stage.w, stage.h) / 2 - 84)
-  // 画布随节点数放大(无上限需求下容纳密集图;封顶 1100 避免横向溢出),桌面端给足半径
-  const stageMax = graph ? Math.min(1100, Math.max(640, 460 + graph.nodes.length * 9)) : 760
+  /* 几何常量(用于 SVG 参考圆/准星);坐标系与 layoutGraph 一致(圆心 = 画布中心) */
+  const cx = stageW / 2
+  const cy = stageH / 2
+  const radius = Math.max(120, stageW / 2 - 28)
 
   /* ---------------------------------------------------------------- 渲染 */
   return (
@@ -736,16 +727,19 @@ export function CustomizePage() {
 
               {/* 网状图舞台 */}
               {graph && (
+                <div className="w-full overflow-auto" style={{ maxWidth: '100%', maxHeight: '82vh' }}>
                 <div
                   ref={stageRef}
-                  className="relative w-full"
-                  style={{ maxWidth: stageMax, height: `min(86vh, ${stageMax}px)`, minHeight: 420 }}
+                  className="relative mx-auto"
+                  style={{ width: stageW, height: stageH }}
                   onMouseLeave={() => setFocus(null)}
                 >
                   {/* SVG 连线层:虚线 + 双箭头 marker,dash 疏密表关联度 */}
                   <svg
-                    className="pointer-events-none absolute inset-0 h-full w-full"
+                    className="pointer-events-none absolute inset-0"
                     style={{ overflow: 'visible' }}
+                    width={stageW}
+                    height={stageH}
                     aria-hidden
                   >
                     <defs>
@@ -827,6 +821,7 @@ export function CustomizePage() {
                       {graph.mainRoot}
                     </div>
                   </div>
+                </div>
                 </div>
               )}
 

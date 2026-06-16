@@ -127,86 +127,163 @@ export interface PlacedNode {
   angle: number
 }
 
-/** 逐圈可读性适配的像素布局:半径按圈均分;每圈在扇区内按弦长容量均分,超容量折到子半径并缩字号。 */
-export function layoutGraph(graph: Graph, dims: { w: number; h: number }): PlacedNode[] {
-  const cx = dims.w / 2
-  const cy = dims.h / 2
-  const maxR = Math.max(120, Math.min(dims.w, dims.h) / 2 - 84)
+// ---- 零重叠布局常量 ----
+const GAP_H = 14   // 同圈相邻 chip 切向边到边最小空隙(px)
+const GAP_V = 12   // 相邻圈 chip 径向边到边最小空隙(px)
+const CHIP_H = 44  // chip 高(min-h-[44px] 强制,与字号无关)
+const HALF_H = CHIP_H / 2
+const SECTOR_FILL = 0.82  // 多根时每扇区占满比例(留缝防跨扇区相撞)
+const MARGIN = 28
+const PAD_R = 1
+
+function ringFont(k: number): number {
+  return k === 0 ? 13.5 : Math.max(11, 13 - (k - 1) * 0.6)
+}
+
+/** 标签像素宽估算:CJK/全角 1.0×fs,空格 0.3×fs,ASCII 0.6×fs,其它保守 1.0×fs。 */
+function textWidth(label: string, fs: number): number {
+  let w = 0
+  for (const ch of label) {
+    const c = ch.codePointAt(0) || 0
+    if ((c >= 0x2e80 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0x3000 && c <= 0x303f) || (c >= 0xff00 && c <= 0xffef)) w += fs
+    else if (ch === ' ') w += 0.3 * fs
+    else if (c < 0x7f) w += 0.6 * fs
+    else w += fs
+  }
+  return w
+}
+
+/** chip 宽:px-3.5 左右各 14 + 文本 +(盲点 6px 圆点 + gap-1.5 6px)。 */
+function chipWidth(n: GraphNode): number {
+  return 28 + textWidth(n.label, ringFont(n.ring)) + (n.kind === 'blind' ? 12 : 0)
+}
+
+export interface LayoutResult {
+  nodes: PlacedNode[]
+  width: number
+  height: number
+}
+
+/** 零重叠像素布局(精确弦长打包):
+ * 同圈相邻中心夹角 = 2·asin((halfWi+halfWj+gapH)/2R) → 切向边到边恰为 gapH;
+ * 跨圈半径差强制 ≥ chipH+gapV;多根扇区留缝 + 内圈半径下界保证跨扇区不撞。
+ * 拥挤时只放大半径/画布(side 由布局反推),绝不压间距/缩字/裁剪。确定性 O(N)。 */
+export function layoutGraph(graph: Graph): LayoutResult {
+  const TWO_PI = Math.PI * 2
   const rootCount = graph.roots.length || 1
-  const innerR = rootCount <= 1 ? 0 : Math.max(58, maxR * 0.3)
   const maxRing = Math.max(1, graph.maxRing)
-  const ringGap = (maxR - innerR) / maxRing
-  const ringRadius = (ring: number) => (ring === 0 ? innerR : innerR + ring * ringGap)
-  const baseAngle = (idx: number) =>
-    rootCount === 1 ? -Math.PI / 2 : (idx / rootCount) * Math.PI * 2 - Math.PI / 2
-  const sectorSpan = rootCount === 1 ? Math.PI * 2 : (Math.PI * 2 / rootCount) * 0.82
-  const fontForRing = (ring: number) => (ring === 0 ? 13.5 : Math.max(11, 13 - (ring - 1) * 0.6))
-  const minChord = 72 // 标签最小占位(px)
+  const periodic = rootCount === 1
+  const sectorSpan = periodic ? TWO_PI : (TWO_PI / rootCount) * SECTOR_FILL
+  const gapAng = periodic ? 0 : (TWO_PI / rootCount) * (1 - SECTOR_FILL)
+  const baseAngle = (idx: number) => (periodic ? -Math.PI / 2 : idx * (TWO_PI / rootCount) - Math.PI / 2)
+  const avail = sectorSpan
+  const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 
-  const placed: PlacedNode[] = []
-  const rootPos = new Map<number, { x: number; y: number }>()
+  const halfW = new Map<string, number>()
+  graph.nodes.forEach((n) => halfW.set(n.id, chipWidth(n) / 2))
+  const hw = (id: string) => halfW.get(id) || 14
 
-  graph.nodes
-    .filter((n) => n.kind === 'root')
-    .forEach((n) => {
-      const ang = baseAngle(n.rootIndex)
-      const r = ringRadius(0)
-      const x = cx + r * Math.cos(ang)
-      const y = cy + r * Math.sin(ang)
-      rootPos.set(n.rootIndex, { x, y })
-      placed.push({ node: n, x, y, originX: x, originY: y, fontSize: fontForRing(0), radius: r, angle: ang })
-    })
+  const halfAng = (id: string, r: number) => Math.asin(clamp01(hw(id) / r))
+  const pairAng = (a: string, b: string, r: number) => 2 * Math.asin(clamp01((hw(a) + hw(b) + GAP_H) / (2 * r)))
+  const adjSum = (list: GraphNode[], r: number, wrap: boolean) => {
+    let s = 0
+    for (let i = 0; i + 1 < list.length; i += 1) s += pairAng(list[i].id, list[i + 1].id, r)
+    if (wrap && list.length > 1) s += pairAng(list[list.length - 1].id, list[0].id, r)
+    return s
+  }
+  // 节点占用总角(含首尾半宽);periodic 用环绕相邻夹角和
+  const neededSpan = (list: GraphNode[], r: number) => {
+    if (!list.length) return 0
+    if (periodic) return adjSum(list, r, true)
+    return halfAng(list[0].id, r) + adjSum(list, r, false) + halfAng(list[list.length - 1].id, r)
+  }
 
-  // 已放置节点坐标(含根),供子节点查直接父节点作发射源
-  const placedById = new Map<string, { x: number; y: number }>()
-  rootPos.forEach((pos, idx) => {
-    const rid = graph.nodes.find((n) => n.kind === 'root' && n.rootIndex === idx)?.id
-    if (rid) placedById.set(rid, pos)
+  const buckets = new Map<string, GraphNode[]>()
+  graph.nodes.forEach((n) => {
+    if (n.kind === 'root') return
+    const key = `${n.rootIndex}|${n.ring}`
+    if (!buckets.has(key)) buckets.set(key, [])
+    ;(buckets.get(key) as GraphNode[]).push(n)
   })
 
-  const byRing = new Map<string, GraphNode[]>()
-  graph.nodes
-    .filter((n) => n.kind !== 'root')
-    .forEach((n) => {
-      const key = `${n.rootIndex}|${n.ring}`
-      if (!byRing.has(key)) byRing.set(key, [])
-      ;(byRing.get(key) as GraphNode[]).push(n)
-    })
+  // 多根:内圈半径,保证 root chip 自身不叠
+  let innerR0 = 0
+  if (!periodic) {
+    let maxRootW = 0
+    graph.nodes.forEach((n) => { if (n.kind === 'root') maxRootW = Math.max(maxRootW, chipWidth(n)) })
+    innerR0 = Math.max(64, (maxRootW + GAP_H) / (2 * Math.sin(Math.PI / rootCount)))
+  }
 
-  // 按 ring 升序处理:父节点(更内圈)先于子节点放置 → 发射源用【直接父节点】坐标
-  Array.from(byRing.values())
-    .sort((a, b) => a[0].ring - b[0].ring)
-    .forEach((listNodes) => {
-      const rootIndex = listNodes[0].rootIndex
-      const ring = listNodes[0].ring
-      const base = baseAngle(rootIndex)
-      const r = ringRadius(ring)
-      const arc = (rootCount === 1 ? Math.PI * 2 : sectorSpan) * r
-      const cap = Math.max(1, Math.floor(arc / minChord))
-      const fill = listNodes.length / cap
-      listNodes.forEach((n, i) => {
-        const overflow = Math.floor(i / cap)
-        const rr = r + overflow * ringGap * 0.6
-        const idxInLayer = i % cap
-        const countInLayer = Math.min(cap, listNodes.length - overflow * cap)
-        let ang: number
-        if (rootCount === 1) {
-          ang = base + (idxInLayer / Math.max(countInLayer, 1)) * Math.PI * 2
-        } else {
-          const t = countInLayer === 1 ? 0.5 : idxInLayer / (countInLayer - 1)
-          ang = base + (t - 0.5) * sectorSpan
-        }
-        const x = cx + rr * Math.cos(ang)
-        const y = cy + rr * Math.sin(ang)
-        const fs = Math.max(11, fontForRing(ring) - (fill > 1 ? (fill - 1) * 0.8 : 0))
+  // 每圈所需最小半径:同圈占用 ≤ 扇区角 + 跨扇区下界 + 美观基线
+  const Rwant: number[] = [innerR0]
+  for (let k = 1; k <= maxRing; k += 1) {
+    let Rcap = 64
+    let ringMaxHalfW = 0
+    buckets.forEach((list, key) => {
+      if (Number(key.split('|')[1]) !== k) return
+      list.forEach((n) => { ringMaxHalfW = Math.max(ringMaxHalfW, hw(n.id)) })
+      let r = Math.max(64, ringMaxHalfW / Math.sin(Math.min(Math.PI / 2, avail / 2)))
+      for (let it = 0; it < 8; it += 1) {
+        const need = neededSpan(list, r)
+        if (need <= avail) break
+        r *= Math.max(1.02, need / avail)
+      }
+      Rcap = Math.max(Rcap, r)
+    })
+    let crossR = 64
+    if (!periodic && ringMaxHalfW > 0) crossR = (ringMaxHalfW * 2 + GAP_H) / (2 * Math.sin(gapAng / 2))
+    Rwant[k] = Math.max(Rcap, crossR, innerR0 + k * 96)
+  }
+
+  // 强制圈间半径差 ≥ chipH+gapV,单调累加
+  const minRingGap = HALF_H * 2 + GAP_V // 56
+  const R: number[] = [innerR0]
+  for (let k = 1; k <= maxRing; k += 1) R[k] = Math.max(Rwant[k], R[k - 1] + minRingGap) + PAD_R
+
+  // 落位(逻辑坐标,圆心 0,0),记录最大外延半径
+  const placed: PlacedNode[] = []
+  const placedById = new Map<string, { x: number; y: number }>()
+  const rootPos = new Map<number, { x: number; y: number }>()
+  let extent = 0
+  const record = (n: GraphNode, px: number, py: number, fs: number, r: number, ang: number, origin: { x: number; y: number }) => {
+    placed.push({ node: n, x: px, y: py, originX: origin.x, originY: origin.y, fontSize: fs, radius: r, angle: ang })
+    placedById.set(n.id, { x: px, y: py })
+    extent = Math.max(extent, Math.abs(px) + hw(n.id), Math.abs(py) + HALF_H)
+  }
+
+  graph.nodes.filter((n) => n.kind === 'root').forEach((n) => {
+    const ang = baseAngle(n.rootIndex)
+    const px = periodic ? 0 : innerR0 * Math.cos(ang)
+    const py = periodic ? 0 : innerR0 * Math.sin(ang)
+    rootPos.set(n.rootIndex, { x: px, y: py })
+    record(n, px, py, ringFont(0), innerR0, ang, { x: px, y: py })
+  })
+
+  Array.from(buckets.keys())
+    .sort((a, b) => Number(a.split('|')[1]) - Number(b.split('|')[1]))
+    .forEach((key) => {
+      const list = buckets.get(key) as GraphNode[]
+      const rootIndex = Number(key.split('|')[0])
+      const k = Number(key.split('|')[1])
+      const r = R[k]
+      const center = baseAngle(rootIndex)
+      let theta = periodic
+        ? -Math.PI / 2 + halfAng(list[0].id, r)
+        : center - neededSpan(list, r) / 2 + halfAng(list[0].id, r)
+      list.forEach((n, i) => {
+        const px = r * Math.cos(theta)
+        const py = r * Math.sin(theta)
         const parent = n.parentId ? placedById.get(n.parentId) : undefined
-        const origin = parent || rootPos.get(rootIndex) || { x: cx, y: cy }
-        placed.push({ node: n, x, y, originX: origin.x, originY: origin.y, fontSize: fs, radius: rr, angle: ang })
-        placedById.set(n.id, { x, y })
+        record(n, px, py, ringFont(k), r, theta, parent || rootPos.get(rootIndex) || { x: 0, y: 0 })
+        if (i + 1 < list.length) theta += pairAng(n.id, list[i + 1].id, r)
       })
     })
 
-  return placed
+  // 反推画布:正方形,圆心居中,平移所有点 +side/2
+  const side = 2 * (extent + MARGIN)
+  const c = side / 2
+  const nodes = placed.map((p) => ({ ...p, x: p.x + c, y: p.y + c, originX: p.originX + c, originY: p.originY + c }))
+  return { nodes, width: side, height: side }
 }
 
 /** 关联度 → 虚线疏密(沿用旧映射):越强越密。 */
