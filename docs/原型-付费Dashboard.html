@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>专业版 Dashboard · 跨境情报雷达</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap');
+  :root{
+    --bg:#F4F7F6; --surface:#FFFFFF; --line:#E6EBEA;
+    --text:#13211E; --muted:#4A5754; --faint:#94A3B8;
+    --brand:#176B5C; --brand-h:#2E8F7C; --amber:#B4791F;
+    --off:#0E3D35; --auth:#3E726A; --local:#94A3B8; --self:#CBD8D4;
+    --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+    --disp:"Outfit","PingFang SC","Noto Sans SC",system-ui,sans-serif;
+    --sans:"PingFang SC","Noto Sans SC","Outfit",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+  .num{font-family:var(--mono);font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+  a{color:var(--brand);text-decoration:none}
+  .wrap{max-width:1200px;margin:0 auto;padding:0 24px}
+
+  /* header */
+  header{position:sticky;top:0;z-index:20;background:rgba(244,247,246,.82);backdrop-filter:saturate(180%) blur(12px);border-bottom:1px solid var(--line)}
+  .hd{height:58px;display:flex;align-items:center;justify-content:space-between}
+  .brand{display:flex;align-items:center;gap:9px;font-family:var(--disp);font-weight:600;letter-spacing:-.3px;font-size:15px}
+  .pulse{width:8px;height:8px;border-radius:50%;background:var(--brand);box-shadow:0 0 0 0 rgba(23,107,92,.5);animation:p 2.4s infinite}
+  @keyframes p{0%{box-shadow:0 0 0 0 rgba(23,107,92,.45)}70%{box-shadow:0 0 0 7px rgba(23,107,92,0)}100%{box-shadow:0 0 0 0 rgba(23,107,92,0)}}
+  nav{display:flex;align-items:center;gap:22px;font-size:13px;color:var(--muted)}
+  nav .acct{font-family:var(--mono);font-size:12px;color:var(--faint)}
+
+  /* identity */
+  .idy{padding:30px 0 8px}
+  .kick{font-family:var(--mono);font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .badge{font-size:11px;font-weight:600;border:1px solid var(--brand);color:var(--brand);border-radius:6px;padding:2px 8px;letter-spacing:.3px}
+  h1.title{font-family:var(--disp);font-size:30px;font-weight:600;letter-spacing:-.8px;margin:0 0 6px}
+  .subln{font-size:13px;color:var(--faint)}
+  .subln a{color:var(--muted)}
+
+  /* metrics */
+  .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:18px 0}
+  .met{background:var(--surface);padding:16px 18px}
+  .met .v{font-family:var(--mono);font-size:26px;font-weight:500;letter-spacing:-1px}
+  .met .v small{font-size:13px;color:var(--faint);font-weight:400}
+  .met .k{font-size:12px;color:var(--muted);margin-top:3px}
+  @media(max-width:760px){.metrics{grid-template-columns:repeat(2,1fr)}}
+
+  /* heartbeat */
+  .hb{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:rgba(23,107,92,.05);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:12.5px;color:var(--muted);margin-bottom:22px}
+  .hb .dot{width:7px;height:7px;border-radius:50%;background:var(--brand);animation:p 2.4s infinite}
+  .hb .sep{color:var(--faint)}
+  .hb .new{margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--amber);font-weight:500}
+  .hb .new .mk{font-size:11px;color:var(--muted);border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:2px 8px;cursor:pointer}
+
+  /* layout */
+  .cols{display:grid;grid-template-columns:1fr 308px;gap:28px;padding-bottom:60px}
+  @media(max-width:960px){.cols{grid-template-columns:1fr}}
+
+  /* panels */
+  .panes{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:26px}
+  @media(max-width:900px){.panes{grid-template-columns:1fr}}
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px;box-shadow:0 1px 2px rgba(19,33,30,.04)}
+  .panel h4{font-family:var(--disp);font-size:13px;font-weight:600;margin:0 0 10px;letter-spacing:.2px;display:flex;align-items:center;gap:7px}
+  .panel h4 .di{color:var(--brand)}
+  .ov{font-size:12.5px;color:var(--muted);background:var(--bg);border-radius:8px;padding:9px 11px;margin-bottom:12px}
+  .thread{padding:10px 0;border-top:1px solid var(--line)}
+  .thread:first-of-type{border-top:0}
+  .thread .th{font-weight:600;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .thread .ti{font-size:12.5px;color:var(--muted);margin:3px 0 5px}
+  .thread .tl{font-size:11.5px;color:var(--faint)}
+  .thread .tl a{color:var(--brand)}
+
+  /* timeline */
+  .mile{display:flex;gap:12px;padding:9px 0;border-top:1px solid var(--line)}
+  .mile:first-of-type{border-top:0}
+  .mile .md{font-family:var(--mono);font-size:11.5px;color:var(--muted);white-space:nowrap;padding-top:1px;min-width:78px}
+  .mile .node{width:9px;height:9px;border-radius:50%;margin-top:4px;flex:0 0 auto;border:2px solid var(--surface)}
+  .mile .mt{font-size:12.5px;font-weight:600}
+  .mile .ms{font-size:11.5px;color:var(--muted)}
+  .traj{margin-top:12px;font-size:12px;color:var(--text);background:rgba(23,107,92,.06);border-left:2px solid var(--brand);border-radius:0 8px 8px 0;padding:9px 12px}
+
+  /* control bar */
+  .ctrl{position:sticky;top:58px;z-index:10;background:var(--bg);display:flex;align-items:center;gap:18px;padding:10px 0;border-bottom:1px solid var(--line);font-size:12.5px;flex-wrap:wrap}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{font:inherit;border:0;background:var(--surface);color:var(--muted);padding:5px 11px;cursor:pointer}
+  .seg button.on{background:var(--brand);color:#fff}
+  .chip{border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:7px;padding:5px 11px;cursor:pointer;font:inherit}
+  .chip.on{border-color:var(--brand);color:var(--brand);background:rgba(23,107,92,.06);font-weight:600}
+  .ctrl .cnt{margin-left:auto;font-family:var(--mono);color:var(--faint)}
+
+  /* feed */
+  .entry{padding:16px 0;border-bottom:1px solid var(--line);transition:background .25s}
+  .entry.hl{background:rgba(23,107,92,.06)}
+  .meta{display:flex;align-items:center;gap:12px;margin-bottom:7px}
+  .cat{font-size:11px;color:var(--muted);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:2px 7px}
+  .meter{display:flex;align-items:center;gap:6px}
+  .bars{display:flex;gap:3px}
+  .bar{width:5px;height:13px;border-radius:2px;background:var(--line)}
+  .mlab{font-family:var(--mono);font-size:11px}
+  .age{font-family:var(--mono);font-size:11px;color:var(--faint);margin-left:auto}
+  .nw{font-size:10px;font-weight:600;color:var(--amber);border:1px solid rgba(180,121,31,.4);border-radius:5px;padding:1px 5px}
+  .etitle{font-size:15.5px;font-weight:600;letter-spacing:-.2px;margin:2px 0 5px;line-height:1.35}
+  .etitle a{color:var(--text)}
+  .fact{font-size:12.5px;color:var(--brand);font-weight:500;margin-bottom:5px}
+  .sum{font-size:13px;color:var(--muted);max-width:64ch}
+  .erow{display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-family:var(--mono);font-size:11.5px;color:var(--faint)}
+  .erow .open{color:var(--brand)}
+
+  /* aside */
+  aside .box{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;position:sticky;top:74px}
+  aside h4{font-family:var(--disp);font-size:13px;font-weight:600;margin:0 0 12px}
+  .field{margin-bottom:11px}
+  .field label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px}
+  .field input,.field select{width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text)}
+  .field input:focus,.field select:focus{outline:0;border-color:var(--brand);box-shadow:0 0 0 3px rgba(23,107,92,.12)}
+  .btn2{width:100%;font:inherit;font-weight:600;padding:9px;border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:10px;cursor:pointer;transition:transform .1s}
+  .btn2:active{transform:translateY(1px)}
+  .anote{font-size:11px;color:var(--faint);margin-top:10px;line-height:1.5}
+</style>
+</head>
+<body>
+
+<header><div class="wrap hd">
+  <div class="brand"><span class="pulse"></span>跨境情报雷达</div>
+  <nav><a href="#">最近情报</a><a href="#">定价</a><span class="acct">demo@test.com</span><a href="#">退出</a></nav>
+</div></header>
+
+<div class="wrap">
+
+  <!-- 身份带 -->
+  <section class="idy">
+    <div class="kick"><span style="color:var(--brand)">●</span> 你的情报雷达 <span class="badge">专业版</span></div>
+    <h1 class="title">墨西哥 · 鞋类 关税</h1>
+    <div class="subln">已登录 demo@test.com · <a href="#">切换账号 ↗</a> · <a href="#">管理关键词 ↗</a></div>
+  </section>
+
+  <!-- 获得感数字条 -->
+  <section class="metrics">
+    <div class="met"><div class="v"><span class="cup" data-t="14">0</span> <small>个</small></div><div class="k">监测信源 <span style="color:var(--off)">官方5</span>·权威6</div></div>
+    <div class="met"><div class="v"><span class="cup" data-t="37">0</span> <small>条</small></div><div class="k">累计情报</div></div>
+    <div class="met"><div class="v" style="color:var(--amber)"><span class="cup" data-t="6">0</span> <small>条</small></div><div class="k">本周新增</div></div>
+    <div class="met"><div class="v"><span class="cup" data-t="41">0</span><small>%</small></div><div class="k">官方一手占比</div></div>
+  </section>
+
+  <!-- 心跳条 -->
+  <section class="hb">
+    <span class="dot"></span><b style="color:var(--text);font-weight:600">监测中</b>
+    <span class="sep">·</span> 上次复爬 <span class="num">12</span> 分钟前
+    <span class="sep">·</span> 下次复爬 ~<span class="num">3h</span>
+    <span class="sep">·</span> 信源 官方 <span class="num">5</span> · 权威 <span class="num">6</span>
+    <span class="new" id="newbox">🔔 自上次新增 <span class="num">6</span> 条 <span class="mk" onclick="document.getElementById('newbox').style.display='none'">标记已读</span></span>
+  </section>
+
+  <div class="cols">
+    <main>
+      <!-- 分析区 -->
+      <div class="panes">
+        <div class="panel">
+          <h4><span class="di">◆</span> 情报脉络 · 关联分析</h4>
+          <div class="ov">墨西哥对华鞋类发起反倾销+反补贴,叠加 2026 新关税与电商进口税,系统性抬高对华鞋类进口成本,正推动"本地组装替代成品进口"。</div>
+          <div class="thread">
+            <div class="th"><span>对华鞋类反倾销/反补贴税</span><span class="meter" data-tier="4"></span></div>
+            <div class="ti">2025年9月起每双 0.54–22.50 美元、为期五年,低于 22.58 美元/双参考价者适用。</div>
+            <div class="tl">关联:<a href="#" data-go="e1">反倾销终裁</a> · <a href="#" data-go="e5">商会回应</a></div>
+          </div>
+          <div class="thread">
+            <div class="th"><span>进口暴跌 · 生产模式转变</span><span class="meter" data-tier="3"></span></div>
+            <div class="ti">2026年1-2月成品鞋进口同比 -62%,鞋类零部件进口 +104% → 本地组装替代成品进口。</div>
+            <div class="tl">关联:<a href="#" data-go="e3">进口数据</a></div>
+          </div>
+          <div class="thread">
+            <div class="th"><span>2026 新关税体系</span><span class="meter" data-tier="4"></span></div>
+            <div class="ti">对无自贸协定国家最高 50% 关税,涵盖 17 类(含鞋/纺织/汽车/玩具)。</div>
+            <div class="tl">关联:<a href="#" data-go="e2">关税清单</a></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h4><span class="di">◆</span> 政策时间轴</h4>
+          <div class="mile"><span class="md num">2025-08-28</span><span class="node" style="background:var(--off)"></span><div><div class="mt">暂停成品鞋临时进口(IMMEX)</div><div class="ms">关闭低价绕道通道,预热反倾销终裁。</div></div></div>
+          <div class="mile"><span class="md num">2025-09-03</span><span class="node" style="background:var(--off)"></span><div><div class="mt">反倾销终裁 · DOF 公布定额税</div><div class="ms">每双 0.54–22.50 美元,五年有效。</div></div></div>
+          <div class="mile"><span class="md num">2025-12-29</span><span class="node" style="background:var(--off)"></span><div><div class="mt">公布 2026 最高 50% 关税清单</div><div class="ms">LIGIE 修订,17 类商品含鞋。</div></div></div>
+          <div class="mile"><span class="md num">2026-01-01</span><span class="node" style="background:var(--off)"></span><div><div class="mt">新关税体系生效</div><div class="ms">无 TLC 国家进口成本阶梯式上升。</div></div></div>
+          <div class="mile"><span class="md num">2026-04-23</span><span class="node" style="background:var(--auth)"></span><div><div class="mt">关税致鞋类进口同比减半</div><div class="ms">市场转向本地组装与近岸供应。</div></div></div>
+          <div class="traj"><b>走势研判:</b>政策持续收紧,进口萎缩、转向本地化组装。卖家应预期更高关税与更严原产地核查,考虑本地生产或经自贸协定国转运。</div>
+        </div>
+      </div>
+
+      <!-- 控制条 -->
+      <div class="ctrl">
+        排序
+        <span class="seg" id="sortseg"><button class="on" data-s="age">时效 ↓</button><button data-s="cred">可信度 ↓</button></span>
+        过滤
+        <button class="chip on" data-f="all">全部</button>
+        <button class="chip" data-f="off">仅官方以上</button>
+        <span class="cnt" id="cnt">37 条 · 完整摘要</span>
+      </div>
+
+      <!-- feed -->
+      <div id="feed">
+        <div class="entry" id="e1" data-cred="4" data-age="2">
+          <div class="meta"><span class="cat">关税</span><span class="meter" data-tier="4"></span><span class="nw">新</span><span class="age">2天前</span></div>
+          <div class="etitle"><a href="#">墨西哥对中国鞋类加征反倾销税(终裁)</a></div>
+          <div class="fact">关键事实:每双 0.54–22.50 美元,为期五年。</div>
+          <div class="sum">经济部 9 月 3 日在联邦公报(DOF)发布终裁,对原产中国的鞋类按企业征收定额反倾销税:低于 22.58 美元/双参考价的进口适用,Bidibi 0.54、Apache 4.69、Yaxin 22.50 美元/双。调查自 2024 年 4 月启动,旨在制止倾销、保护本土制鞋业。</div>
+          <div class="erow"><span class="open">完整分析已解锁</span><span>dof.gob.mx ↗</span></div>
+        </div>
+
+        <div class="entry" id="e2" data-cred="4" data-age="5">
+          <div class="meta"><span class="cat">关税</span><span class="meter" data-tier="4"></span><span class="nw">新</span><span class="age">5天前</span></div>
+          <div class="etitle"><a href="#">2026 年关税清单:无自贸协定国家最高 50%</a></div>
+          <div class="fact">关键事实:涵盖 17 类商品,含鞋、纺织、汽车、玩具。</div>
+          <div class="sum">DOF 12 月 29 日刊载 LIGIE 修订法令,对无贸易协定来源国按品类阶梯加税,鞋类位列其中,2026 年 1 月 1 日生效。被视为墨西哥从"低关税"转向"防御性"贸易政策的拐点。</div>
+          <div class="erow"><span class="open">完整分析已解锁</span><span>dof.gob.mx ↗</span></div>
+        </div>
+
+        <div class="entry" id="e3" data-cred="3" data-age="8">
+          <div class="meta"><span class="cat">经济</span><span class="meter" data-tier="3"></span><span class="age">1周前</span></div>
+          <div class="etitle"><a href="#">1-2 月成品鞋进口同比 -62%,零部件 +104%</a></div>
+          <div class="fact">关键事实:成品进口腰斩,零部件激增 → 本地组装替代。</div>
+          <div class="sum">权威财经媒体援引海关数据:反倾销税与新关税叠加后,中国成品鞋进口骤降,而鞋类零部件进口翻倍,显示进口商转向"本地组装"以规避成品高税,供应链向近岸迁移。</div>
+          <div class="erow"><span class="open">完整分析已解锁</span><span>elfinanciero.com.mx ↗</span></div>
+        </div>
+
+        <div class="entry" id="e4" data-cred="3" data-age="9">
+          <div class="meta"><span class="cat">电商</span><span class="meter" data-tier="3"></span><span class="age">1周前</span></div>
+          <div class="etitle"><a href="#">电商小包裹 33.5% 进口税,直击 Shein / Temu</a></div>
+          <div class="fact">关键事实:跨境小包裹统一征税,低价直邮模式承压。</div>
+          <div class="sum">针对来自无协定国家的电商小额包裹征收 33.5% 税率,压缩 Shein、Temu 的低价直邮空间,卖家需重估清关成本与定价,或转向本地备货。</div>
+          <div class="erow"><span class="open">完整分析已解锁</span><span>expansion.mx ↗</span></div>
+        </div>
+
+        <div class="entry" id="e5" data-cred="2" data-age="14">
+          <div class="meta"><span class="cat">行业</span><span class="meter" data-tier="2"></span><span class="age">2周前</span></div>
+          <div class="etitle"><a href="#">制鞋商会 CICEG:终裁是行业里程碑</a></div>
+          <div class="fact">关键事实:本土制鞋业公开支持,呼吁加强原产地核查。</div>
+          <div class="sum">瓜纳华托制鞋商会发文称终裁"具历史意义",并呼吁海关强化原产地与 HS 归类执法,防止转口规避。地方行业立场,反映本土产业诉求。</div>
+          <div class="erow"><span class="open">完整分析已解锁</span><span>ciceg.org ↗</span></div>
+        </div>
+
+        <div class="entry" id="e6" data-cred="1" data-age="21">
+          <div class="meta"><span class="cat">观点</span><span class="meter" data-tier="1"></span><span class="age">3周前</span></div>
+          <div class="etitle"><a href="#">业内观察:本地组装将成对墨出口主流</a></div>
+          <div class="fact">关键事实:自媒体观点,供参考,未经一手核实。</div>
+          <div class="sum">出海博客分析认为,关税叠加后"成品出口墨西哥"窗口收窄,在墨设厂或与本地组装伙伴合作将成主流路径。属未核实来源,仅作趋势参考。</div>
+          <div class="erow"><span class="open">完整分析已解锁</span><span>自媒体 · 未核实 ↗</span></div>
+        </div>
+      </div>
+    </main>
+
+    <aside>
+      <div class="box">
+        <h4>调整 / 重抓关键词</h4>
+        <div class="field"><label>国家 / 地区</label><select><option>墨西哥</option><option>巴西</option><option>智利</option></select></div>
+        <div class="field"><label>关键词</label><input value="鞋类 关税 进口"></div>
+        <button class="btn2">更新并重抓</button>
+        <div class="anote">更新后将重新脑暴检索词、按可信度分层查找信源,并回填历史 + 重启实时监测。约 1–2 分钟。</div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+  // 可信度计:按 data-tier 生成 4 段
+  const TIER={4:['var(--off)','官方'],3:['var(--auth)','权威'],2:['var(--local)','地方'],1:['var(--self)','自媒体']};
+  document.querySelectorAll('.meter').forEach(m=>{
+    const t=+m.dataset.tier,[c,lab]=TIER[t];let h='<span class="bars">';
+    for(let i=1;i<=4;i++)h+=`<span class="bar" style="background:${i<=t?c:'var(--line)'}"></span>`;
+    h+='</span><span class="mlab" style="color:'+c+'">'+lab+'</span>';m.innerHTML=h;
+  });
+  // 数字 count-up
+  document.querySelectorAll('.cup').forEach(el=>{
+    const t=+el.dataset.t;let n=0,step=Math.max(1,Math.round(t/28));
+    const tick=()=>{n=Math.min(t,n+step);el.textContent=n;if(n<t)requestAnimationFrame(tick)};tick();
+  });
+  // 过滤
+  const feed=document.getElementById('feed'),cnt=document.getElementById('cnt');
+  function applyFilter(f){
+    let shown=0;
+    feed.querySelectorAll('.entry').forEach(e=>{
+      const ok=(f==='all')||(+e.dataset.cred>=3);
+      e.style.display=ok?'':'none';if(ok)shown++;
+    });
+    cnt.textContent=shown+' 条 · 完整摘要';
+  }
+  document.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{
+    document.querySelectorAll('.chip').forEach(x=>x.classList.remove('on'));
+    c.classList.add('on');applyFilter(c.dataset.f);
+  });
+  // 排序
+  document.querySelectorAll('#sortseg button').forEach(b=>b.onclick=()=>{
+    document.querySelectorAll('#sortseg button').forEach(x=>x.classList.remove('on'));b.classList.add('on');
+    const k=b.dataset.s,arr=[...feed.querySelectorAll('.entry')];
+    arr.sort((a,z)=> k==='age' ? a.dataset.age-z.dataset.age : z.dataset.cred-a.dataset.cred );
+    arr.forEach(e=>feed.appendChild(e));
+  });
+  // 关联标题 → 定位高亮
+  document.querySelectorAll('[data-go]').forEach(a=>a.onclick=e=>{
+    e.preventDefault();const t=document.getElementById(a.dataset.go);
+    t.scrollIntoView({behavior:'smooth',block:'center'});
+    t.classList.add('hl');setTimeout(()=>t.classList.remove('hl'),1600);
+  });
+</script>
+</body>
+</html>

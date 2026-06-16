@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""LLM 后端抽象: embed + summarize, 按环境切换【本地 Ollama】或【云 API: DeepSeek 摘要 + SiliconFlow 向量】。
+- 本地开发: 有 key 默认走 API; 无 key 回落 Ollama。
+- VPS 部署: 同样走 API -> VPS 只需跑最小 poller, 不装本地模型(2核2G 足够)。
+keys 从环境变量读; 自动加载同目录 ./.env 或 ~/yiju/.env(部署时把 .env 放到 poller 同目录)。
+合规: 摘要 prompt 强约束"用自己的话、禁止复制正文"。
+"""
+import os, json, urllib.request, urllib.error, time
+
+def _load_env():
+    for p in [os.path.join(os.path.dirname(__file__), ".env"), os.path.expanduser("~/yiju/.env")]:
+        if os.path.exists(p):
+            for line in open(p):
+                line = line.strip()
+                if "=" in line and not line.startswith("#"):
+                    k, v = line.split("=", 1)
+                    os.environ.setdefault(k, v.strip().strip('"').strip("'"))
+_load_env()
+
+DEEPSEEK_KEY = os.getenv("DEEPSEEK_API_KEY", "")
+SF_KEY = os.getenv("SILICONFLOW_API_KEY", "")
+SF_BASE = os.getenv("SILICONFLOW_BASE_URL", "https://api.siliconflow.cn/v1").rstrip("/")
+OLLAMA = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
+
+EMBED_BACKEND = os.getenv("EMBED_BACKEND", "siliconflow" if SF_KEY else "ollama")
+SUM_BACKEND = os.getenv("SUMMARIZE_BACKEND", "deepseek" if DEEPSEEK_KEY else "ollama")
+
+def _post(url, payload, key=None, timeout=90):
+    h = {"Content-Type": "application/json"}
+    if key:
+        h["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "ignore")[:400]
+        raise RuntimeError(f"HTTP {e.code} {url.split('//')[-1].split('/')[0]}: {body}") from None
+
+def embed(text):
+    text = (text or "")[:1500]
+    if EMBED_BACKEND == "siliconflow":
+        r = _post(SF_BASE + "/embeddings", {"model": "BAAI/bge-m3", "input": text}, SF_KEY, 60)
+        return r["data"][0]["embedding"]
+    r = _post(OLLAMA + "/api/embeddings", {"model": "bge-m3", "prompt": text}, None, 60)
+    return r["embedding"]
+
+_PROMPT = ("你是中立、客观的新闻情报分析师。请忠实、客观地概括下面这条内容【本身】—— 无论它属于政治/经济/社会民生/科技/产业/贸易/"
+    "体育文娱等任何主题, 都按其真实主题如实概括, 不带任何预设立场或角度, 不为任何特定用途或人群改写。"
+    "禁止逐句翻译或复制原文; 信息不足就留空或写「原文未明确」, 严禁编造未出现的数字/日期/机构名。只输出 JSON: "
+    '{{"title_zh":"原创中文标题<30字, 忠实反映主题、不夸大", '
+    '"summary_zh":"120-220字客观要点(自己组织语言, 不照抄原句)", '
+    '"category":"主题分类, 从[关税/海关/税务/平台规则/物流/选品/支付/宏观经济/产业/政治/社会民生/科技/体育文娱/其他]选最贴切的一个", '
+    '"tags":["3-5个忠实主题标签"], '
+    '"needs_official_verify":"政策/法规/税率/统计数据类填 true 的布尔值"}}\n'
+    "【来源】{source} | {url} | 时效:{recency}\n【原文内容】\n{body}")
+
+def summarize(body, source="", url="", recency="", model=None):
+    prompt = _PROMPT.format(source=source, url=url, recency=recency, body=(body or "")[:5000])
+    t0 = time.time()
+    if SUM_BACKEND == "deepseek":
+        ds_model = model if (model or "").startswith("deepseek") else os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
+        r = _post("https://api.deepseek.com/v1/chat/completions",
+                  {"model": ds_model, "messages": [{"role": "user", "content": prompt}],
+                   "response_format": {"type": "json_object"}, "temperature": 0.3}, DEEPSEEK_KEY, 90)
+        raw = r["choices"][0]["message"]["content"]
+    else:
+        r = _post(OLLAMA + "/api/generate",
+                  {"model": model or "qwen3.5:9b", "prompt": "/no_think " + prompt, "stream": False,
+                   "think": False, "format": "json", "options": {"temperature": 0.3}}, None, 180)
+        raw = r.get("response", "")
+    try:
+        item = json.loads(raw)
+    except Exception:
+        item = {"_raw": raw[:300], "_parse_error": True}
+    item["_backend"] = SUM_BACKEND
+    item["_seconds"] = round(time.time() - t0, 1)
+    return item
+
+
+def ask_json(prompt, temperature=0.4):
+    """通用 JSON 问答(给搜索意图分析/推荐词用)。返回 dict, 失败返回 {}。"""
+    try:
+        if SUM_BACKEND == "deepseek":
+            r = _post("https://api.deepseek.com/v1/chat/completions",
+                      {"model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+                       "messages": [{"role": "user", "content": prompt}],
+                       "response_format": {"type": "json_object"}, "temperature": temperature}, DEEPSEEK_KEY, 60)
+            raw = r["choices"][0]["message"]["content"]
+        else:
+            r = _post(OLLAMA + "/api/generate",
+                      {"model": os.getenv("OLLAMA_MODEL", "qwen3.5:9b"), "prompt": "/no_think " + prompt,
+                       "stream": False, "think": False, "format": "json", "options": {"temperature": temperature}}, None, 120)
+            raw = r.get("response", "")
+        return json.loads(raw)
+    except Exception:
+        return {}
+
+
+def ask_tool(prompt, name, description, parameters, temperature=0.3):
+    """用 function calling 强制结构化输出: deepseek 走 tools + tool_choice 强制调用该函数,
+    返回的 arguments 严格符合 parameters(JSON Schema); ollama 回退到 ask_json。
+    返回解析后的 dict, 失败返回 {}。"""
+    try:
+        if SUM_BACKEND == "deepseek":
+            r = _post("https://api.deepseek.com/v1/chat/completions",
+                      {"model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+                       "messages": [{"role": "user", "content": prompt}],
+                       "tools": [{"type": "function", "function": {
+                           "name": name, "description": description, "parameters": parameters}}],
+                       "tool_choice": {"type": "function", "function": {"name": name}},
+                       "temperature": temperature}, DEEPSEEK_KEY, 60)
+            tc = r["choices"][0]["message"]["tool_calls"][0]
+            return json.loads(tc["function"]["arguments"])
+        return ask_json(prompt + "\n请只输出符合上述要求的 JSON。", temperature)
+    except Exception:
+        return {}
+
+
+_CLASSIFY = ("你是跨境外贸情报分类器。下面是墨西哥/拉美的一条新闻或官方公告(标题, 可能附正文开头)。\n"
+    "判断它是否与【跨境外贸生态】相关 —— 包括: 关税/海关/税务/贸易法规/反倾销/原产地/进出口管制/IMMEX; "
+    "各品类的进口规定与认证(如 NOM 标准); 物流/港口/清关; 支付与金融(OXXO/SPEI/fintech); "
+    "电商平台规则(Mercado Libre/Amazon/TikTok Shop/Shein 等); 以及影响进口成本的汇率/宏观经济。\n"
+    "与上述无关的纯政治选举/体育/娱乐/犯罪社会/地方民生等, 判为不相关。判断【从宽】: 只要可能影响跨境卖家就算相关。\n"
+    '只输出 JSON: {{"is_trade": true或false, "title_zh":"忠实中文标题<30字", '
+    '"category":"从[关税/海关/税务/平台规则/物流/选品/支付/宏观经济/产业/其他]里选最贴切的一个"}}\n'
+    "【标题】{title}\n【正文开头】{snippet}")
+
+def classify_trade(title, snippet=""):
+    """Tier1 廉价闸门: 仅凭标题(+少量正文开头)判断外贸相关性, 顺带产出中文标题与分类。
+    不喂全文 -> 单条成本极低; 语义判断而非关键词匹配 -> 不会漏掉没预设过的细分品类。"""
+    prompt = _CLASSIFY.format(title=(title or "")[:200], snippet=(snippet or "")[:300])
+    d = ask_json(prompt) or {}
+    return {"is_trade": bool(d.get("is_trade")), "title_zh": d.get("title_zh") or "", "category": d.get("category") or ""}
+
+
+_EXPAND = ("你在帮一个中国跨境卖家做墨西哥外贸情报。卖家给的种子词(可能是中文品类/业务词): {seed}\n"
+    "把它脑暴成一整套【西班牙语】检索关键词, 覆盖该业务的全链路环节: "
+    "选品/市场、进口与关税、海关清关、合规与认证(如 NOM)、反倾销/原产地、HS 税则、物流仓储、支付与金融、电商平台规则。\n"
+    "每个词要能直接在墨西哥新闻或官方公报里检索到相关内容; 用西语; 8-16 个; 具体(可含品类名)、去重、不要太宽泛的单字。\n"
+    '只输出 JSON: {{"queries":["西语检索词1","西语检索词2", ...], "summary_zh":"一句话说明这套词覆盖了哪些环节"}}')
+
+def expand_keywords(seed):
+    """把用户的种子词脑暴成覆盖全链路的西语检索词集(供定向爬取用)。返回 (queries, summary_zh)。"""
+    d = ask_json(_EXPAND.format(seed=seed)) or {}
+    qs = [q.strip() for q in (d.get("queries") or []) if isinstance(q, str) and q.strip()][:16]
+    return qs, d.get("summary_zh", "")
+
+
+# ========== 关键词分析页: 一句话需求 -> 中文关键词情报网络(function calling) ==========
+_ANALYZE = ("你在帮中国跨境卖家做出海/外贸情报。用户用一句话描述想做的生意: {sentence}\n"
+    "把它解析成一张关键词情报网络, 全部用【中文】(平台名/税则号/认证缩写可保留原文):\n"
+    "- roots: 从这句话提取 2-4 个【有效主题词】—— 去掉'我/想/做/的'这类口语虚词, 只留真正的品类/地区/业务实体。\n"
+    "- 对每个 root 给三组扩展, 每词 2-8 字、具体、去重、能在该生意对应的真实市场的新闻或官方渠道检索到:\n"
+    "  refine = 该词在媒体/官方语境更常用或更具体的规范说法或细分(2-3个);\n"
+    "  relate = 强相关的外贸环节词, 如关税/海关/认证/物流/支付/平台规则(2-3个);\n"
+    "  hidden = 用户大概率【没想到但高度相关】的盲点词, 隐藏风险或关键环节(1-3个)。\n"
+    "【关键】严格围绕用户输入本身的【目标地区/市场】展开 —— 用户提到哪个地区/国家, 就只用那个地区的关税/认证/平台/渠道"
+    "(例:中东=GCC/Halal/SASO/迪拜转口,墨西哥=NOM/IMMEX/DOF,欧盟=CE/CBAM,美国=FDA/FCC 等);"
+    "用户没提地区时才按品类做地区中性的通用展开。绝不强行掺入用户没有提到的国家或地区。\n"
+    "通过 build_keyword_network 函数返回结构化结果。")
+
+_ANALYZE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "roots": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "从句子提取的 2-4 个有效中文主题词(已去掉口语虚词)",
+        },
+        "groups": {
+            "type": "array",
+            "description": "每个 root 对应一组扩展词",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "root": {"type": "string", "description": "主题词, 须出现在 roots 中"},
+                    "refine": {"type": "array", "items": {"type": "string"}, "description": "2-3 个媒体/官方更常用或更具体的规范说法"},
+                    "relate": {"type": "array", "items": {"type": "string"}, "description": "2-3 个强相关的外贸环节词"},
+                    "hidden": {"type": "array", "items": {"type": "string"}, "description": "1-3 个用户没想到但高相关的盲点词"},
+                },
+                "required": ["root", "refine", "relate", "hidden"],
+            },
+        },
+    },
+    "required": ["roots", "groups"],
+}
+
+def _clean_words(arr, n):
+    out, seen = [], set()
+    for x in (arr or []):
+        if isinstance(x, str):
+            x = x.strip()
+            if x and x not in seen:
+                seen.add(x); out.append(x)
+    return out[:n]
+
+def analyze_demand(sentence):
+    """把一句话外贸需求解析成关键词情报网络(function calling 强制结构): roots + 每个 root
+    的 refine/relate/hidden(全中文)。返回 {"roots":[...], "groups":[...]}; 失败返回空结构。"""
+    d = ask_tool(_ANALYZE.format(sentence=(sentence or "")[:200]),
+                 "build_keyword_network", "构建一句话外贸需求的关键词情报网络", _ANALYZE_SCHEMA) or {}
+    roots = _clean_words(d.get("roots"), 4)
+    groups = []
+    for g in (d.get("groups") or []):
+        if not isinstance(g, dict):
+            continue
+        root = (g.get("root") or "").strip()
+        if not root:
+            continue
+        groups.append({
+            "root": root,
+            "refine": _clean_words(g.get("refine"), 3),
+            "relate": _clean_words(g.get("relate"), 3),
+            "hidden": _clean_words(g.get("hidden"), 3),
+        })
+    return {"roots": roots, "groups": groups}
+
+
+# ========== 信源发现: 规划地区查询 + 对发现的域名分层 ==========
+_PLAN_SOURCES = ("用户想做这门跨境生意: {sentence}\n"
+    "你要为它规划【如何找到该生意目标市场的权威信息源】。\n"
+    "1) 判断目标地区/国家(用户说哪就是哪;没明说则按品类推断其主要市场)。\n"
+    "2) 用【该地区官方/媒体最常用的语言】(例:墨西哥=西语,阿联酋/中东=英语或阿拉伯语,欧盟=英语+当地语,美国=英语,巴西=葡语)"
+    "生成 5-8 条搜索查询。目标是搜到该国【官方机构站】(海关/商务部/官方公报等)与【权威财经或行业媒体】。\n"
+    "查询要具体、含'官方/海关/关税/进口/监管/公报'等意图词,能在搜索引擎里命中机构官网。")
+_PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "region": {"type": "string", "description": "目标地区/国家(中文)"},
+        "language": {"type": "string", "description": "该地区官方/媒体主要语言(中文描述,如'英语/阿拉伯语')"},
+        "queries": {"type": "array", "items": {"type": "string"}, "description": "5-8 条该地区本地语言的搜索查询"},
+        "country_codes": {"type": "array", "items": {"type": "string"}, "description": "目标地区的 ISO 3166 两字母国家码(小写)。如中东=['ae','sa','qa','om','bh','kw'],墨西哥=['mx'],欧盟主要国=['de','fr','it','es'],美国=['us']"},
+    },
+    "required": ["region", "language", "queries", "country_codes"],
+}
+
+def plan_sources(sentence):
+    """LLM 规划:目标地区 + 本地语言 + 用于发现官方/权威信源的搜索查询。"""
+    d = ask_tool(_PLAN_SOURCES.format(sentence=(sentence or "")[:200]),
+                 "plan_source_search", "规划该生意目标市场的信源搜索", _PLAN_SCHEMA) or {}
+    ccs = [c.strip().lower() for c in (d.get("country_codes") or []) if isinstance(c, str) and len(c.strip()) == 2]
+    return {"region": (d.get("region") or "").strip(),
+            "language": (d.get("language") or "").strip(),
+            "queries": _clean_words(d.get("queries"), 8),
+            "country_codes": ccs}
+
+_CLASSIFY_SOURCES = ("下面是为某跨境生意搜索到的一批候选信息源(域名 | 标题 | 摘要)。\n"
+    "为每个域名判定它作为【该生意情报源】的类型与可信度等级:\n"
+    "- official: 政府/海关/部委/官方公报等官方机构\n"
+    "- authority: 权威财经/行业媒体、知名行业机构或协会\n"
+    "- local: 地方媒体、小型垂直站\n"
+    "- self: 自媒体/博客/论坛/聚合站/电商工具站(可信度最低);无法判断的也归 self\n"
+    "并给一个简短中文名称。\n候选:\n{items}")
+_CLASSIFY_SOURCES_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "sources": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "domain": {"type": "string"},
+                    "tier": {"type": "string", "enum": ["official", "authority", "local", "self"]},
+                    "name": {"type": "string", "description": "简短中文名称"},
+                },
+                "required": ["domain", "tier", "name"],
+            },
+        },
+    },
+    "required": ["sources"],
+}
+
+def classify_sources(items, region=""):
+    """items=[{domain,title,snippet}] -> {domain: {tier, name}}(LLM 只对'看得见的域名'分层)。
+    region: 目标地区;非该地区的官方站不判 official,避免「美国站冒充中东本地官方」的地区错配。"""
+    if not items:
+        return {}
+    lines = [f"- {it['domain']} | {(it.get('title') or '')[:50]} | {(it.get('snippet') or '')[:80]}" for it in items[:60]]
+    hint = (f"\n\n【关键】本次目标地区是「{region}」。只有【{region}本地】的官方机构(该国海关/部委/官方公报)才判 official;"
+            f"其他国家或地区的政府/机构站(如别国的 .gov,即使权威可信)最多判 authority,绝不判 official。") if region else ""
+    d = ask_tool(_CLASSIFY_SOURCES.format(items="\n".join(lines)) + hint,
+                 "classify_sources", "对候选信源域名分层", _CLASSIFY_SOURCES_SCHEMA) or {}
+    out = {}
+    for s in (d.get("sources") or []):
+        dom = (s.get("domain") or "").strip()
+        if dom:
+            out[dom] = {"tier": s.get("tier") or "self", "name": (s.get("name") or dom).strip()}
+    return out
+
+
+# ========== Phase B: 付费深度分析(关联 + 时间轴) ==========
+_CORRELATE = ("你是跨境外贸情报分析师。下面是为卖家「{topic}」抓取的一批墨西哥外贸情报(序号/日期/标题/摘要)。\n"
+    "做【关联分析】: 把讲同一政策、同一事件链、或存在因果/递进关系的条目, 归并成几条'情报脉络'。"
+    "每条脉络给出: 主题、它在讲什么 + 对跨境卖家的实际含义(2-3句)、涉及的条目序号。识别出因果与趋势, 不要只罗列。\n"
+    '只输出 JSON: {{"overview":"一句话总览这批情报的整体态势", '
+    '"threads":[{{"theme":"脉络主题", "insight":"在讲什么+对卖家含义", "items":[序号,序号]}}]}}\n'
+    "情报列表:\n{items}")
+
+def correlate_items(topic, items):
+    """关联分析: items=[{title,summary,recency}] -> {overview, threads:[{theme,insight,items:[idx]}]}。"""
+    lines = [f"[{i}] ({(it.get('recency') or '')[:16]}) {it.get('title','')} —— {(it.get('summary') or '')[:120]}"
+             for i, it in enumerate(items[:40], 1)]
+    return ask_json(_CORRELATE.format(topic=topic, items="\n".join(lines))) or {}
+
+_TIMELINE = ("你是跨境外贸情报分析师。下面是为卖家「{topic}」抓取的墨西哥外贸情报, 已按时间先后排列(日期/标题/摘要)。\n"
+    "做【时间轴分析】: 提炼关键事件节点, 按时间重建该议题的演变脉络(每个节点: 日期 + 事件 + 一句话意义), "
+    "最后给一段'走势研判'(这个议题正往哪走、卖家该预期或提前准备什么)。合并重复事件, 只留真正的节点。\n"
+    '只输出 JSON: {{"milestones":[{{"date":"YYYY-MM-DD 或 YYYY-MM", "title":"事件", "significance":"一句话意义"}}], '
+    '"trajectory":"2-4句走势研判"}}\n'
+    "情报列表(按时间):\n{items}")
+
+def timeline_items(topic, items):
+    """时间轴: items 已按时间排序, 每条含 date(可空)/recency -> {milestones:[...], trajectory}。"""
+    lines = []
+    for it in items[:40]:
+        d = it["date"].isoformat() if it.get("date") else ((it.get("recency") or "")[:16])
+        lines.append(f"[{d}] {it.get('title','')} —— {(it.get('summary') or '')[:120]}")
+    return ask_json(_TIMELINE.format(topic=topic, items="\n".join(lines))) or {}
+
+
+if __name__ == "__main__":
+    print(f"EMBED_BACKEND={EMBED_BACKEND} | SUMMARIZE_BACKEND={SUM_BACKEND}")
+    print("embed dim:", len(embed("墨西哥 关税 鞋类")))
+    s = summarize("Mexico aplica arancel global de 33.5% a mercancias de China por mensajeria desde el 15 de agosto de 2025, antes 19%; EEUU y Canada exentos.",
+                  source="test", recency="2025-08-15")
+    print(f"[{s.get('_backend')} {s.get('_seconds')}s] {s.get('title_zh')} | {s.get('summary_zh','')[:60]}")

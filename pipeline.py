@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""需求驱动管线(取代全局常驻 poller): 只为真实订阅花算力。
+订阅触发 -> 关键词脑暴(expand_keywords) -> 定向爬取(crawl_for_keywords) -> 外贸闸门(classify_trade)
+-> 入库 Tier1(存正文+向量化, 不摘要) -> 标记 ready。付费深度(摘要/关联/时间轴)在 dashboard 按 tier 触发。
+周期复爬 refresh_all 抓增量。"""
+import sys, os, time, sqlite3, json, hashlib
+from concurrent.futures import ThreadPoolExecutor
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from engine import Store
+from ingest import ingest_items, make_id
+from backends import expand_keywords, classify_trade
+from crawl import crawl_for_keywords, gnews_real_url
+from poller import http_get, strip_html
+from discover import discover_sources, crawl_discovered
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+RADAR = os.path.join(BASE, "radar.db")
+SUBS = os.path.join(BASE, "subs.db")
+
+def _record_sub_items(email, raws):
+    """记录"这个订阅爬到了哪些条目"(v3: 爬取即相关性, dashboard 直接读此表, 不再阈值二次过滤)。"""
+    sub_id = hashlib.md5(f"email:{email}".encode()).hexdigest()[:12]
+    c = sqlite3.connect(SUBS, timeout=15)
+    c.execute("CREATE TABLE IF NOT EXISTS sub_items(sub_id TEXT, item_id TEXT, ts REAL, PRIMARY KEY(sub_id,item_id))")
+    now = time.time()
+    for r in raws:
+        iid = make_id(r.get("source_url", ""), r.get("title_zh", ""))
+        c.execute("INSERT OR IGNORE INTO sub_items VALUES(?,?,?)", (sub_id, iid, now))
+    try:                                  # 重爬 -> 清旧的关联/时间轴缓存以便重算
+        c.execute("DELETE FROM sub_analysis WHERE sub_id=?", (sub_id,))
+    except Exception:
+        pass
+    c.commit(); c.close()
+
+def _set_status(email, status, expanded=None, note=None):
+    c = sqlite3.connect(SUBS, timeout=15)
+    try:
+        if expanded is not None:
+            c.execute("UPDATE subs SET status=?, expanded=?, expand_note=?, last_crawl=? WHERE channel='email' AND user_addr=?",
+                      (status, json.dumps(expanded, ensure_ascii=False), note or "", time.time(), email))
+        else:
+            c.execute("UPDATE subs SET status=? WHERE channel='email' AND user_addr=?", (status, email))
+        c.commit()
+    finally:
+        c.close()
+
+def _process_candidate(it):
+    """单条候选 -> 闸门 -> (gnews 命中才解码取真实正文) -> 入库 raw。不合格返回 None。"""
+    title = it.get("title", "") or ""
+    body = it.get("_body")                 # DOF 带正文
+    if body is not None:                   # 官方源: 标题常缺, 用正文判定
+        cls = classify_trade(title, body[:300])
+        if not cls["is_trade"]:
+            return None
+        url = it["url"]
+    else:                                  # Google News: 先用真实标题判定(便宜), 命中才解码抓正文
+        cls = classify_trade(title)
+        if not cls["is_trade"]:
+            return None
+        real = gnews_real_url(it["url"])
+        if not real:
+            return None                    # 解码失败 -> 拿不到真实正文 -> 丢弃, 绝不存跳转页垃圾
+        try:
+            body = strip_html(http_get(real))[:6000]
+        except Exception:
+            return None
+        if len(body) < 200:
+            return None                    # 正文异常/过短 -> 丢
+        url = real
+    cat = cls["category"]
+    return {"title_zh": cls["title_zh"] or title, "summary_zh": "", "so_what": "",
+            "region": "墨西哥", "tags": [cat] if cat else [],
+            "source_name": it.get("source_name", ""), "source_url": url,
+            "recency": it.get("date", ""), "raw_body": body}
+
+_TIER_ZH = {"official": "官方", "authority": "权威", "local": "地方", "self": "自媒体"}
+
+def _process_disc(c):
+    """发现源候选 -> 外贸闸门 -> 正文 -> raw(region 动态, 可信度暂存 tags)。不合格返回 None。"""
+    title = c.get("title", "") or ""
+    body = c.get("body") or ""
+    cls = classify_trade(title, body[:300])
+    if not cls["is_trade"]:
+        return None
+    if len(body) < 150:                       # Tavily 没给够正文 -> 抓一次
+        try:
+            body = strip_html(http_get(c["url"]))[:6000]
+        except Exception:
+            return None
+        if len(body) < 150:
+            return None
+    cat = cls["category"]
+    tier_zh = _TIER_ZH.get(c.get("tier"), "")
+    tags = [t for t in [cat, (f"可信度:{tier_zh}" if tier_zh else "")] if t]
+    return {"title_zh": cls["title_zh"] or title, "summary_zh": "", "so_what": "",
+            "region": c.get("region") or "全球", "tags": tags,
+            "source_name": c.get("source_name", ""), "source_url": c["url"], "recency": "", "raw_body": body}
+
+def populate_sub(email, query_text):
+    """后台任务: AI 发现该地区信源 -> 各源内定向抓取 -> 闸门 + 正文 -> 入库(Tier1)。
+    无发现源时回退老路径(墨西哥 Google News)。返回新入库条数。"""
+    try:
+        _set_status(email, "populating")
+        disc = discover_sources(query_text)
+        sources = disc.get("sources", [])
+        cands = disc.get("candidates", [])
+        if sources and cands:                  # 主路径: AI 全网发现的信源(搜索命中即内容候选)
+            proc, expanded = _process_disc, [s["name"] for s in sources]
+            note = f"发现 {len(sources)} 个「{disc.get('region') or '全球'}」信源"
+        else:                                  # 回退: 老的关键词脑暴 + 墨西哥 Google News
+            queries, note = expand_keywords(query_text)
+            if not queries:
+                queries = [query_text]
+            cands = crawl_for_keywords(queries)
+            proc, expanded = _process_candidate, queries
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            results = list(ex.map(proc, cands))
+        raws = [r for r in results if r]
+        store = Store(RADAR, subs_path=SUBS)
+        added = ingest_items(store, raws)
+        _record_sub_items(email, raws)
+        _set_status(email, "ready", expanded=expanded, note=note)
+        print(f"[populate_sub] {email}: {note}, 候选 {len(cands)}, 有效 {len(raws)}, 入库 {added}")
+        return added
+    except Exception as e:
+        _set_status(email, "error")
+        print(f"[populate_sub] {email} err: {e}")
+        return 0
+
+def refresh_all(max_age_hours=20):
+    """周期复爬: 对就绪订阅按 last_crawl 复跑, 抓增量(item_id 稳定 -> 自动去重)。"""
+    c = sqlite3.connect(SUBS, timeout=15); c.row_factory = sqlite3.Row
+    rows = c.execute("SELECT user_addr, query_text, last_crawl FROM subs WHERE channel='email'").fetchall(); c.close()
+    now = time.time(); n = 0
+    for r in rows:
+        if r["last_crawl"] and now - r["last_crawl"] < max_age_hours * 3600:
+            continue
+        populate_sub(r["user_addr"], r["query_text"]); n += 1
+    print(f"[refresh_all] 复爬 {n}/{len(rows)} 个订阅")
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "refresh":
+        refresh_all()
+    elif len(sys.argv) > 2:
+        print("added:", populate_sub(sys.argv[1], sys.argv[2]))
+    else:
+        print("用法: pipeline.py <email> <query_text>  |  pipeline.py refresh")

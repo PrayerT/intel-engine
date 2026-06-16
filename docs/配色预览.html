@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>品牌配色候选 v2 · 不烂大街版</title>
+<style>
+  :root{ --mono:"SFMono-Regular",ui-monospace,Menlo,Consolas,monospace; }
+  *{box-sizing:border-box}
+  body{margin:0;background:#0e1116;color:#e7e9ee;font-family:"PingFang SC","Noto Sans SC",system-ui,sans-serif;padding:32px}
+  h1{font-size:22px;letter-spacing:-.5px;margin:0 0 4px}
+  .sub{color:#9aa3b2;font-size:13px;margin:0 0 28px;max-width:80ch}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
+  @media(max-width:1080px){.grid{grid-template-columns:1fr}}
+  .opt{border:1px solid #232a36;border-radius:14px;overflow:hidden;background:#151a22}
+  .opt h2{font-size:15px;margin:0;padding:14px 16px;border-bottom:1px solid #232a36}
+  .why{font:12px var(--mono);color:#8fb3a0;padding:10px 16px 0;line-height:1.5}
+  .src{font:11px var(--mono);color:#7d869a;padding:6px 16px 0}
+  .render{padding:16px}
+  .swrow{display:flex;gap:8px;margin:10px 0}
+  .sw{flex:1;height:42px;border-radius:8px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;font:10px var(--mono)}
+  .lab{font:11px var(--mono);color:#9aa3b2;margin:14px 0 2px}
+  .mock{border-radius:10px;padding:16px;margin-top:12px}
+  .entry{padding:2px 0 12px;border-bottom:1px solid var(--line)}
+  .meta{display:flex;gap:10px;align-items:center;font:11px var(--mono);margin-bottom:6px}
+  .cat{font-size:11px;padding:2px 7px;border-radius:6px}
+  .meter{letter-spacing:1px;font-size:13px}
+  .ttl{font-size:15px;font-weight:600;letter-spacing:-.2px;margin:2px 0 4px;color:var(--text)}
+  .fact{font-size:12.5px;color:var(--muted);margin-bottom:6px}
+  .act{display:flex;justify-content:space-between;align-items:center;font:11px var(--mono);color:var(--muted)}
+  .lockln{color:var(--brand);font-weight:600}
+  .btn{display:inline-block;margin-top:12px;padding:9px 16px;border-radius:10px;font-size:13px;font-weight:600;color:#fff}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle}
+  .hb{font:11px var(--mono);color:var(--muted);margin-top:12px;padding:8px 10px;border-radius:8px;border:1px solid var(--line)}
+</style>
+</head>
+<body>
+  <h1>品牌配色候选 v2 · 避开 B2B 默认池</h1>
+  <p class="sub">不用蓝/青/砖红。每套有独立中性底 + 稀有主色,真实色块呈现"情报条目 / 可信度计 / 按钮 / 心跳条"。</p>
+  <div class="grid">
+
+    <!-- A 胭脂红 -->
+    <div class="opt">
+      <h2>A · 胭脂红 Cochineal &nbsp;〔推荐 · 有故事〕</h2>
+      <div class="why">为什么不烂大街:胭脂红是墨西哥史上继白银后最值钱的出口商品,西班牙靠它染红欧洲。做"墨西哥贸易情报"用它=独一份叙事,贴题。暖纸基 + 深红只点睛,不滥用→不土。</div>
+      <div class="src">brand 取自 cochineal 深色端 #8E1F2F · 暖纸中性</div>
+      <div class="render" style="background:#F2EEE8">
+        <div class="swrow">
+          <div class="sw" style="background:#8E1F2F;color:#fff">#8E1F2F 主</div>
+          <div class="sw" style="background:#1A1614;color:#fff">#1A1614 墨</div>
+          <div class="sw" style="background:#5A5048;color:#fff">#5A5048 次</div>
+          <div class="sw" style="background:#EAE6E0;color:#5A5048">#EAE6E0 线</div>
+        </div>
+        <div class="lab">可信度阶(用墨色深浅,红只留给行动)</div>
+        <div class="swrow">
+          <div class="sw" style="background:#1A1614;color:#fff">官方</div>
+          <div class="sw" style="background:#5A5048;color:#fff">权威</div>
+          <div class="sw" style="background:#9A938B;color:#fff">地方</div>
+          <div class="sw" style="background:#FFFFFF;color:#9A938B;border:1px solid #D6CFC6">自媒体</div>
+        </div>
+        <div class="mock" style="--line:#EAE6E0;--text:#1A1614;--muted:#5A5048;--brand:#8E1F2F;background:#fff;border:1px solid #EAE6E0">
+          <div class="entry">
+            <div class="meta"><span class="cat" style="background:#F4EFEA;color:#5A5048">关税</span>
+              <span class="meter" style="color:#1A1614">▰▰▰▰ 官方</span>
+              <span style="color:#9A938B">· 2天前</span></div>
+            <div class="ttl">墨西哥对中国鞋类加征反倾销税</div>
+            <div class="fact">每双 0.54–22.50 美元,为期五年</div>
+            <div class="act"><span class="lockln">🔒 订阅解锁完整分析</span><span>dof.gob.mx ↗</span></div>
+          </div>
+          <a class="btn" style="background:#8E1F2F">订阅并进入 Dashboard</a>
+          <div class="hb"><span class="dot" style="background:#3F7D5A"></span>监测中 · 上次复爬 12分钟前 · 下次 ~4h</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- B 铬绿 -->
+    <div class="opt">
+      <h2>B · 铬绿 Viridian &nbsp;〔冷·沉静·稀有〕</h2>
+      <div class="why">为什么不烂大街:viridian 是蓝绿之间的高级灰绿,N26/Retool 用它建立辨识度,远比纯蓝少见;冷静、专业、有"深水"的智识感。</div>
+      <div class="src">viridian 体系 #4D9987 加深为 #176B5C · 冷中性</div>
+      <div class="render" style="background:#F4F7F6">
+        <div class="swrow">
+          <div class="sw" style="background:#176B5C;color:#fff">#176B5C 主</div>
+          <div class="sw" style="background:#13211E;color:#fff">#13211E 墨</div>
+          <div class="sw" style="background:#4A5754;color:#fff">#4A5754 次</div>
+          <div class="sw" style="background:#E6EBEA;color:#4A5754">#E6EBEA 线</div>
+        </div>
+        <div class="lab">可信度阶</div>
+        <div class="swrow">
+          <div class="sw" style="background:#0E3D35;color:#fff">官方</div>
+          <div class="sw" style="background:#3E726A;color:#fff">权威</div>
+          <div class="sw" style="background:#94A3B8;color:#fff">地方</div>
+          <div class="sw" style="background:#FFFFFF;color:#94A3B8;border:1px solid #CBD8D4">自媒体</div>
+        </div>
+        <div class="mock" style="--line:#E6EBEA;--text:#13211E;--muted:#4A5754;--brand:#176B5C;background:#fff;border:1px solid #E6EBEA">
+          <div class="entry">
+            <div class="meta"><span class="cat" style="background:#E9F2F0;color:#4A5754">关税</span>
+              <span class="meter" style="color:#0E3D35">▰▰▰▰ 官方</span>
+              <span style="color:#94A3B8">· 2天前</span></div>
+            <div class="ttl">墨西哥对中国鞋类加征反倾销税</div>
+            <div class="fact">每双 0.54–22.50 美元,为期五年</div>
+            <div class="act"><span class="lockln">🔒 订阅解锁完整分析</span><span>dof.gob.mx ↗</span></div>
+          </div>
+          <a class="btn" style="background:#176B5C">订阅并进入 Dashboard</a>
+          <div class="hb"><span class="dot" style="background:#B4791F"></span>监测中 · 上次复爬 12分钟前 · 下次 ~4h</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- C 牛血红编辑风 -->
+    <div class="opt">
+      <h2>C · 牛血红 Oxblood &nbsp;〔奢感·编辑风〕</h2>
+      <div class="why">为什么不烂大街:onyx 墨黑锚 + 象牙白留白 + 单一牛血红强调 + 古铜金发丝,是高端编辑/奢侈品的配方,B2B 里几乎没人这么做→显贵。</div>
+      <div class="src">onyx+ivory+oxblood #5C2230+muted gold #A98B5D(高端品牌配方)</div>
+      <div class="render" style="background:#F3EFE7">
+        <div class="swrow">
+          <div class="sw" style="background:#5C2230;color:#fff">#5C2230 主</div>
+          <div class="sw" style="background:#1A1718;color:#fff">#1A1718 墨</div>
+          <div class="sw" style="background:#A98B5D;color:#fff">#A98B5D 金</div>
+          <div class="sw" style="background:#E8E1D6;color:#5A4A4E">#E8E1D6 线</div>
+        </div>
+        <div class="lab">可信度阶</div>
+        <div class="swrow">
+          <div class="sw" style="background:#1A1718;color:#fff">官方</div>
+          <div class="sw" style="background:#5A4A4E;color:#fff">权威</div>
+          <div class="sw" style="background:#9A8F92;color:#fff">地方</div>
+          <div class="sw" style="background:#FFFFFF;color:#9A8F92;border:1px solid #DAD0C4">自媒体</div>
+        </div>
+        <div class="mock" style="--line:#E8E1D6;--text:#1A1718;--muted:#5A4A4E;--brand:#5C2230;background:#fff;border:1px solid #E8E1D6">
+          <div class="entry">
+            <div class="meta"><span class="cat" style="background:#F3EEE6;color:#5A4A4E">关税</span>
+              <span class="meter" style="color:#1A1718">▰▰▰▰ 官方</span>
+              <span style="color:#9A8F92">· 2天前</span></div>
+            <div class="ttl">墨西哥对中国鞋类加征反倾销税</div>
+            <div class="fact">每双 0.54–22.50 美元,为期五年</div>
+            <div class="act"><span class="lockln">🔒 订阅解锁完整分析</span><span>dof.gob.mx ↗</span></div>
+          </div>
+          <a class="btn" style="background:#5C2230">订阅并进入 Dashboard</a>
+          <div class="hb"><span class="dot" style="background:#4F7A52"></span>监测中 · 上次复爬 12分钟前 · 下次 ~4h</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</body>
+</html>

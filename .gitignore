@@ -1,0 +1,39 @@
+# --- 密钥 / 凭证(绝不入仓)---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.mypy_cache/
+.pytest_cache/
+
+# --- 运行时数据 / 缓存(可再生)---
+*.db
+*.sqlite
+*.sqlite3
+emb_cache.json
+official_items.json
+outbox/
+outbox_official/
+poller_outbox/
+*.log
+
+# --- 开发产物 / 截图 ---
+shot_*.png
+*.tmp
+
+# --- 前端 ---
+node_modules/
+dist/
+.vite/
+
+# --- 系统 ---
+.DS_Store
+Thumbs.db
