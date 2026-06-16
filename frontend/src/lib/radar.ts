@@ -141,7 +141,7 @@ export function layoutGraph(graph: Graph, dims: { w: number; h: number }): Place
     rootCount === 1 ? -Math.PI / 2 : (idx / rootCount) * Math.PI * 2 - Math.PI / 2
   const sectorSpan = rootCount === 1 ? Math.PI * 2 : (Math.PI * 2 / rootCount) * 0.82
   const fontForRing = (ring: number) => (ring === 0 ? 13.5 : Math.max(11, 13 - (ring - 1) * 0.6))
-  const minChord = 78 // 标签最小占位(px)
+  const minChord = 72 // 标签最小占位(px)
 
   const placed: PlacedNode[] = []
   const rootPos = new Map<number, { x: number; y: number }>()
@@ -186,7 +186,7 @@ export function layoutGraph(graph: Graph, dims: { w: number; h: number }): Place
       const fill = listNodes.length / cap
       listNodes.forEach((n, i) => {
         const overflow = Math.floor(i / cap)
-        const rr = r + overflow * ringGap * 0.45
+        const rr = r + overflow * ringGap * 0.6
         const idxInLayer = i % cap
         const countInLayer = Math.min(cap, listNodes.length - overflow * cap)
         let ang: number

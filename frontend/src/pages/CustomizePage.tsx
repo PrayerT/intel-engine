@@ -541,6 +541,8 @@ export function CustomizePage() {
   const cx = stage.w / 2
   const cy = stage.h / 2
   const radius = Math.max(120, Math.min(stage.w, stage.h) / 2 - 84)
+  // 画布随节点数放大(无上限需求下容纳密集图;封顶 1100 避免横向溢出),桌面端给足半径
+  const stageMax = graph ? Math.min(1100, Math.max(640, 460 + graph.nodes.length * 9)) : 760
 
   /* ---------------------------------------------------------------- 渲染 */
   return (
@@ -737,7 +739,7 @@ export function CustomizePage() {
                 <div
                   ref={stageRef}
                   className="relative w-full"
-                  style={{ maxWidth: 760, height: 'min(62vh, 540px)', minHeight: 380 }}
+                  style={{ maxWidth: stageMax, height: `min(86vh, ${stageMax}px)`, minHeight: 420 }}
                   onMouseLeave={() => setFocus(null)}
                 >
                   {/* SVG 连线层:虚线 + 双箭头 marker,dash 疏密表关联度 */}
