@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useSearchParams, useNavigate, Link } from 'react-router-dom'
 import { Header } from '../components/Header'
-import { subscribe } from '../lib/api'
 
 export function LoginPage() {
   const [sp] = useSearchParams()
@@ -16,16 +15,8 @@ export function LoginPage() {
     if (!addr || busy) return
     setBusy(true)
     window.localStorage.setItem('intelEmail', addr)
-    // 从定制页带来的完整需求(localStorage.customRadar.query)优先,否则用 URL 的主根词
-    let query = kw
-    try {
-      const raw = window.localStorage.getItem('customRadar')
-      if (raw) { const p = JSON.parse(raw); query = (p && p.query) || kw }
-    } catch { /* localStorage 不可用,忽略 */ }
-    try {
-      if (query) await subscribe(addr, query, '')  // 创建真实订阅,后端异步脑暴+抓取
-    } catch { /* 失败也进入 Dashboard,显示空态/重试 */ }
-    nav('/dashboard?email=' + encodeURIComponent(addr))
+    // 登录后进定制页(分析界面登录前置);历史句子在定制页按 email 回填
+    nav('/customize?email=' + encodeURIComponent(addr))
   }
 
   return (
