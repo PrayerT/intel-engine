@@ -240,23 +240,18 @@ export function layoutGraph(graph: Graph): LayoutResult {
   const R: number[] = [innerR0]
   for (let k = 1; k <= maxRing; k += 1) R[k] = Math.max(Rwant[k], R[k - 1] + minRingGap) + PAD_R
 
-  // 落位(逻辑坐标,圆心 0,0),记录最大外延半径
-  const placed: PlacedNode[] = []
-  const placedById = new Map<string, { x: number; y: number }>()
-  const rootPos = new Map<number, { x: number; y: number }>()
-  let extent = 0
-  const record = (n: GraphNode, px: number, py: number, fs: number, r: number, ang: number, origin: { x: number; y: number }) => {
-    placed.push({ node: n, x: px, y: py, originX: origin.x, originY: origin.y, fontSize: fs, radius: r, angle: ang })
-    placedById.set(n.id, { x: px, y: py })
-    extent = Math.max(extent, Math.abs(px) + hw(n.id), Math.abs(py) + HALF_H)
+  // 极坐标初值(圆心 0,0),暂存到 pts;再做碰撞松弛
+  interface Pt { node: GraphNode; x: number; y: number; fs: number; r: number; angle: number; hw: number }
+  const pts: Pt[] = []
+  const ptById = new Map<string, Pt>()
+  const push = (nn: GraphNode, px: number, py: number, fs: number, r: number, angle: number) => {
+    const p: Pt = { node: nn, x: px, y: py, fs, r, angle, hw: hw(nn.id) }
+    pts.push(p); ptById.set(nn.id, p)
   }
 
   graph.nodes.filter((n) => n.kind === 'root').forEach((n) => {
     const ang = baseAngle(n.rootIndex)
-    const px = periodic ? 0 : innerR0 * Math.cos(ang)
-    const py = periodic ? 0 : innerR0 * Math.sin(ang)
-    rootPos.set(n.rootIndex, { x: px, y: py })
-    record(n, px, py, ringFont(0), innerR0, ang, { x: px, y: py })
+    push(n, periodic ? 0 : innerR0 * Math.cos(ang), periodic ? 0 : innerR0 * Math.sin(ang), ringFont(0), innerR0, ang)
   })
 
   Array.from(buckets.keys())
@@ -271,18 +266,60 @@ export function layoutGraph(graph: Graph): LayoutResult {
         ? -Math.PI / 2 + halfAng(list[0].id, r)
         : center - neededSpan(list, r) / 2 + halfAng(list[0].id, r)
       list.forEach((n, i) => {
-        const px = r * Math.cos(theta)
-        const py = r * Math.sin(theta)
-        const parent = n.parentId ? placedById.get(n.parentId) : undefined
-        record(n, px, py, ringFont(k), r, theta, parent || rootPos.get(rootIndex) || { x: 0, y: 0 })
+        push(n, r * Math.cos(theta), r * Math.sin(theta), ringFont(k), r, theta)
         if (i + 1 < list.length) theta += pairAng(n.id, list[i + 1].id, r)
       })
     })
 
-  // 反推画布:正方形,圆心居中,平移所有点 +side/2
+  // ---- 确定性 AABB 碰撞松弛 ----
+  // chip 是轴对齐矩形(宽 2*hw,高 44),纯极坐标间距对其无法保证不叠(3/9 点钟方向宽沿径向)。
+  // 故对真实盒做迭代分离:重叠(含 gap)时沿【最小穿透轴】把两者各推开一半。只分离不回拉 → 单调扩张,必收敛到零重叠。
+  const reqY = HALF_H * 2 + GAP_V // y 向所需中心间距(高恒 44)= 56
+  const m = pts.length
+  for (let iter = 0; iter < 800; iter += 1) {
+    let moved = false
+    for (let i = 0; i < m; i += 1) {
+      for (let j = i + 1; j < m; j += 1) {
+        const a = pts[i], b = pts[j]
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        const ox = (a.hw + b.hw + GAP_H) - Math.abs(dx)
+        const oy = reqY - Math.abs(dy)
+        if (ox > 0 && oy > 0) {
+          moved = true
+          if (ox <= oy) {
+            if (dx === 0) dx = (i + j) % 2 === 0 ? 1 : -1
+            const s = (ox / 2) * Math.sign(dx)
+            a.x -= s; b.x += s
+          } else {
+            if (dy === 0) dy = (i + j) % 2 === 0 ? 1 : -1
+            const s = (oy / 2) * Math.sign(dy)
+            a.y -= s; b.y += s
+          }
+        }
+      }
+    }
+    if (!moved) break
+  }
+
+  // 反推画布(正方形,圆心居中)+ 平移 + 发射源取父节点最终坐标
+  let extent = 0
+  pts.forEach((p) => { extent = Math.max(extent, Math.abs(p.x) + p.hw, Math.abs(p.y) + HALF_H) })
   const side = 2 * (extent + MARGIN)
   const c = side / 2
-  const nodes = placed.map((p) => ({ ...p, x: p.x + c, y: p.y + c, originX: p.originX + c, originY: p.originY + c }))
+  const nodes: PlacedNode[] = pts.map((p) => {
+    const parent = p.node.parentId ? ptById.get(p.node.parentId) : undefined
+    return {
+      node: p.node,
+      x: p.x + c,
+      y: p.y + c,
+      originX: (parent ? parent.x : p.x) + c,
+      originY: (parent ? parent.y : p.y) + c,
+      fontSize: p.fs,
+      radius: p.r,
+      angle: p.angle,
+    }
+  })
   return { nodes, width: side, height: side }
 }
 
