@@ -348,9 +348,12 @@ interface AIData {
   groups: AIGroup[]
 }
 
+/** 后端 API base:生产由 VITE_API_BASE 注入(OSS+CDN 部署时指向 intel-api 域名),开发留空走 vite 代理。 */
+const API_BASE = (import.meta.env.VITE_API_BASE as string) || ''
+
 /** 调后端 AI 分析;空结果或失败则抛错(调用方回退本地预设)。 */
 async function fetchAnalyze(sentence: string): Promise<AIData> {
-  const r = await fetch('/api/analyze?q=' + encodeURIComponent(sentence))
+  const r = await fetch(API_BASE + '/api/analyze?q=' + encodeURIComponent(sentence))
   if (!r.ok) throw new Error('analyze http ' + r.status)
   const d = await r.json()
   const groups: AIGroup[] = Array.isArray(d.groups)
@@ -767,13 +770,13 @@ export function CustomizePage() {
   useEffect(() => {
     if (phase !== 'web' || discStarted.current || !submitted) return
     discStarted.current = true
-    fetch('/api/discover?q=' + encodeURIComponent(submitted))
+    fetch(API_BASE + '/api/discover?q=' + encodeURIComponent(submitted))
       .then((r) => r.json())
       .then((d) => {
         const jid = d.job_id
         if (!jid) return
         const poll = () => {
-          fetch('/api/discover_status?id=' + jid)
+          fetch(API_BASE + '/api/discover_status?id=' + jid)
             .then((r) => r.json())
             .then((j) => {
               setDisc(j)

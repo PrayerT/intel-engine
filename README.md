@@ -81,10 +81,21 @@ npm run build              # 产物 frontend/dist/
 
 ---
 
-## 部署
+## 部署架构(生产)
 
-- **后端**:VPS(阿里云海外香港 `47.77.231.76`),`web.py` 跑在 `:80`。`.env` 与代码同目录。
-- **前端**:构建产物 `frontend/dist/` 部署到 OSS + CDN(静态托管),通过 `VITE_API_BASE` 指向后端 API。
+```
+用户 ──HTTPS──> https://intel.yisuitec.com   (CDN → OSS 桶 intel-engine-web,React 静态站)
+用户 ──HTTPS──> https://intel-api.yisuitec.com (CDN → VPS 47.77.231.76:80,后端 API,缓存 TTL=0)
+```
+
+- **后端**:VPS(阿里云海外香港 `47.77.231.76`),`web.py` 跑在 `:80`,`.env` 同目录。经 `intel-api.yisuitec.com` CDN 域名以 HTTPS 对外(CDN 回源 HTTP,边缘终止 TLS,关缓存以保证 `/api/discover*` 实时)。
+- **前端**:`npm run build`(`.env.production` 注入 `VITE_API_BASE=https://intel-api.yisuitec.com`)→ 产物同步到 OSS 桶 `intel-engine-web`(cn-hangzhou,静态托管 + ErrorDocument=index.html HttpStatus=200 兜底 SPA 路由)→ `intel.yisuitec.com` CDN 回源该桶。
+  ```bash
+  cd frontend && npm run build
+  aliyun oss sync dist/ oss://intel-engine-web/ --endpoint=oss-cn-hangzhou.aliyuncs.com -f
+  ```
+- **证书**:`intel`/`intel-api` 共用一张 Let's Encrypt 多 SAN 证书(在 VPS 用 acme.sh 手动 DNS 模式签发,DNS TXT 经 alidns 添加),上传绑定到两个 CDN 域名。**90 天到期,需手动续签**(manual 模式不自动续)。
+- 旧入口 `http://47.77.231.76/`(web.py 直接托管 dist)仍可用作直连兜底。
 
 ---
 
