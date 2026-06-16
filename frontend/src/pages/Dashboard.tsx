@@ -6,7 +6,6 @@ import { MetricsBar } from '../components/MetricsBar'
 import { Heartbeat } from '../components/Heartbeat'
 import { PaidBody } from '../components/PaidBody'
 import { FreeBody } from '../components/FreeBody'
-import { ManageAside } from '../components/ManageAside'
 import { SourcePanel } from '../components/SourcePanel'
 import { fetchDashboard, type DashboardData } from '../lib/api'
 
@@ -101,7 +100,16 @@ export function Dashboard() {
                   : <FreeBody intel={data.intel} />}
               </main>
               <div className="space-y-7">
-                <ManageAside email={data.email} region={data.regions?.[0]} keywords={(data.expanded || []).slice(0, 6).join(' ')} />
+                <div className="bg-surface border border-line rounded-[12px] p-4 sticky top-[74px]">
+                  <h4 className="font-disp text-[13px] font-semibold mb-2">我的需求</h4>
+                  <p className="text-[12px] text-muted mb-3 leading-relaxed">在分析页增删需求句、查看关键词网络,保存后自动重新发现信源并抓取。</p>
+                  <a
+                    href={'/customize?email=' + encodeURIComponent(data.email || email)}
+                    className="block text-center font-semibold py-2.5 border border-line bg-surface text-ink rounded-[10px] cursor-pointer active:translate-y-px hover:border-brand"
+                  >
+                    管理我的需求 →
+                  </a>
+                </div>
                 <SourcePanel sources={data.sources || []} />
               </div>
             </div>
