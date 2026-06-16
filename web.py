@@ -31,7 +31,7 @@ def _ensure_schema():
         pass
     try:
         c = sqlite3.connect(SUBS_DB)
-        for col in ("status TEXT", "expanded TEXT", "expand_note TEXT", "last_crawl REAL"):
+        for col in ("status TEXT", "expanded TEXT", "expand_note TEXT", "last_crawl REAL", "sentences TEXT"):
             try:
                 c.execute(f"ALTER TABLE subs ADD COLUMN {col}"); c.commit()
             except Exception:
@@ -95,9 +95,25 @@ def ai_assist(q):
     d = ask_json(prompt) or {}
     return d.get("intent", ""), [t for t in (d.get("terms") or []) if isinstance(t, str)][:6]
 
+def _clean_sentences(sentences):
+    out, seen = [], set()
+    for s in (sentences or []):
+        if isinstance(s, str):
+            s = s.strip()
+            if s and s not in seen:
+                seen.add(s); out.append(s)
+    return out
+
+def _parse_sentences(form):
+    """从 POST 表单(parse_qs 结果, 值为列表)取句子列表。新: sentences(换行分隔); 回退: keywords。"""
+    raw = (form.get("sentences", [""])[0] or "").strip()
+    if raw:
+        return _clean_sentences(raw.split("\n"))
+    return _clean_sentences([(form.get("keywords", [""])[0] or "").strip()])
+
 def find_sub(email):
     try:
-        c = sdb(); r = c.execute("SELECT regions,keywords,query_text,emb,status,expanded,expand_note FROM subs WHERE channel='email' AND user_addr=?", (email,)).fetchone(); c.close(); return r
+        c = sdb(); r = c.execute("SELECT regions,keywords,query_text,emb,status,expanded,expand_note,sentences FROM subs WHERE channel='email' AND user_addr=?", (email,)).fetchone(); c.close(); return r
     except Exception:
         return None
 
@@ -108,13 +124,15 @@ def get_tier(email):
     except Exception:
         return "free"
 
-def save_sub(email, region, keywords_text):
-    text = f"{region} {keywords_text}".strip(); emb = embed(text)
+def save_sub(email, region, sentences):
+    """sentences: list[str](去空白去重,无上限)。query_text=换行拼接(派生),供 embed/topic/抓取。"""
+    sentences = _clean_sentences(sentences)
+    query_text = "\n".join(sentences); emb = embed(query_text)
     sid = hashlib.md5(f"email:{email}".encode()).hexdigest()[:12]
     c = sdb()
-    c.execute("CREATE TABLE IF NOT EXISTS subs(sub_id TEXT PRIMARY KEY, channel TEXT, user_addr TEXT, regions TEXT, keywords TEXT, query_text TEXT, emb TEXT, status TEXT, expanded TEXT, expand_note TEXT, last_crawl REAL, UNIQUE(channel,user_addr))")
-    c.execute("INSERT OR REPLACE INTO subs(sub_id,channel,user_addr,regions,keywords,query_text,emb,status,expanded,expand_note,last_crawl) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-              (sid, "email", email, json.dumps([region], ensure_ascii=False), json.dumps(keywords_text.split(), ensure_ascii=False), text, json.dumps(emb), "pending", "", "", None))
+    c.execute("CREATE TABLE IF NOT EXISTS subs(sub_id TEXT PRIMARY KEY, channel TEXT, user_addr TEXT, regions TEXT, keywords TEXT, query_text TEXT, emb TEXT, status TEXT, expanded TEXT, expand_note TEXT, last_crawl REAL, sentences TEXT, UNIQUE(channel,user_addr))")
+    c.execute("INSERT OR REPLACE INTO subs(sub_id,channel,user_addr,regions,keywords,query_text,emb,status,expanded,expand_note,last_crawl,sentences) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+              (sid, "email", email, json.dumps([region], ensure_ascii=False), json.dumps(query_text.split(), ensure_ascii=False), query_text, json.dumps(emb), "pending", "", "", None, json.dumps(sentences, ensure_ascii=False)))
     c.commit(); c.close()
 
 def match(sub_emb, regions, topk=24):
@@ -497,6 +515,31 @@ def _cat_from_tags(tags):
     return ""
 
 
+def api_requirements(email):
+    """轻量: 该 email 订阅的句子列表 + 状态, 供定制页回填(不触发任何抓取/增益)。"""
+    if not email or "@" not in email:
+        return {"exists": False, "sentences": [], "status": ""}
+    sub = find_sub(email)
+    if not sub:
+        return {"exists": False, "sentences": [], "status": ""}
+    sentences = []
+    if "sentences" in sub.keys() and sub["sentences"]:
+        try:
+            sentences = json.loads(sub["sentences"]) or []
+        except Exception:
+            sentences = []
+    if not sentences and sub["query_text"]:
+        sentences = [sub["query_text"]]   # 旧行兜底
+    status = (sub["status"] if "status" in sub.keys() else "") or ""
+    return {"exists": True, "sentences": sentences, "status": status}
+
+
+def _topic_from_sentences(sentences):
+    if not sentences:
+        return ""
+    return sentences[0] if len(sentences) == 1 else f"{sentences[0]} 等{len(sentences)}条需求"
+
+
 def api_dashboard(email):
     """该 email 订阅的真实 Dashboard 数据 -> 映射成前端组件形状的 dict。"""
     if not email or "@" not in email:
@@ -506,6 +549,8 @@ def api_dashboard(email):
         return {"exists": False, "email": email}
     status = (sub["status"] if "status" in sub.keys() else "") or "ready"
     regions = json.loads(sub["regions"]) if sub["regions"] else []
+    sentences = json.loads(sub["sentences"]) if ("sentences" in sub.keys() and sub["sentences"]) else ([sub["query_text"]] if sub["query_text"] else [])
+    topic = _topic_from_sentences(sentences) or sub["query_text"]
     tier = get_tier(email); paid = (tier == "paid")
     expanded = json.loads(sub["expanded"]) if ("expanded" in sub.keys() and sub["expanded"]) else []
     expand_note = (sub["expand_note"] if "expand_note" in sub.keys() else "") or ""
@@ -560,7 +605,7 @@ def api_dashboard(email):
         if t and t.get("milestones"):
             timeline = {"milestones": [{"date": m.get("date", ""), "tier": 4, "title": m.get("title", ""), "sig": m.get("significance", "")} for m in t["milestones"]],
                         "trajectory": t.get("trajectory", "")}
-    return {"exists": True, "email": email, "status": status, "tier": tier, "topic": sub["query_text"],
+    return {"exists": True, "email": email, "status": status, "tier": tier, "topic": topic,
             "regions": regions, "expandNote": expand_note, "expanded": expanded, "intel": intel,
             "sources": sources, "metrics": metrics, "heartbeat": heartbeat, "correlation": correlation, "timeline": timeline}
 
@@ -633,6 +678,9 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/dashboard":
             email = qs.get("email", [""])[0].strip()
             self._send(200, json.dumps(api_dashboard(email), ensure_ascii=False), "application/json")
+        elif u.path == "/api/requirements":
+            email = qs.get("email", [""])[0].strip()
+            self._send(200, json.dumps(api_requirements(email), ensure_ascii=False), "application/json")
         elif u.path == "/api/analyze":
             q = qs.get("q", [""])[0].strip()
             result = analyze_demand(q) if q else {"roots": [], "groups": []}
@@ -660,13 +708,14 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/subscribe":
             ln = int(self.headers.get("Content-Length", 0)); d = urllib.parse.parse_qs(self.rfile.read(ln).decode("utf-8"))
-            email = d.get("email", [""])[0].strip(); kw = d.get("keywords", [""])[0].strip(); region = d.get("region", [""])[0].strip()
-            if not (email and "@" in email and kw):
-                self._send(400, page("出错", "<section class=hero><h1>邮箱或关键词无效</h1><a href=/ style='color:var(--accent)'>返回</a></section>")); return
+            email = d.get("email", [""])[0].strip(); region = d.get("region", [""])[0].strip()
+            sentences = _parse_sentences(d)
+            if not (email and "@" in email and sentences):
+                self._send(400, page("出错", "<section class=hero><h1>邮箱或需求无效</h1><a href=/ style='color:var(--accent)'>返回</a></section>")); return
             try:
-                save_sub(email, region, kw)
-                # 异步触发: 脑暴关键词 -> 定向爬取 -> 入库(后台线程, 不阻塞响应)
-                threading.Thread(target=populate_sub, args=(email, f"{region} {kw}"), daemon=True).start()
+                save_sub(email, region, sentences)
+                query_text = "\n".join(sentences)
+                threading.Thread(target=populate_sub, args=(email, query_text), daemon=True).start()
             except Exception as e:
                 self._send(500, page("出错", f"<section class=hero><h1>保存失败</h1><p>{html.escape(str(e)[:80])}</p></section>")); return
             self._send(200, "<!doctype html><meta charset=utf-8><meta http-equiv=refresh content='0;url=/dashboard?email=" + urllib.parse.quote(email) + "'>")

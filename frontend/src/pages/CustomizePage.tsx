@@ -5,41 +5,32 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type FormEvent,
 } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { ArrowRight, FloppyDisk, ArrowCounterClockwise } from '@phosphor-icons/react'
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 import { Header } from '../components/Header'
+import { fetchRequirements, subscribe } from '../lib/api'
+import {
+  mergeAnalyses, buildGraph, layoutGraph, dashFor,
+  type AIData, type AIGroup, type Graph, type GraphNode, type PlacedNode,
+} from '../lib/radar'
 
 /* ============================================================================
- * 关键词分析页 —— 动效风格A「数据可视化 · 精密科技」· 转换手法A「中心发射」
+ * 关键词分析页 —— 多句累积管理器 + 圈结构情报网络
  *
- * 一句话需求 → 碎纸拆解 → 清洗去停用词 → 根词聚心 → 新词从根词发射裂变成圈 → 网状图。
- * 整体冷静精密、像情报终端:字符精确散裂错位 / 根词为源点向外迸发 /
- * 网状图严谨对称 circular / 虚线双箭头 / 关联度用 dash 间隔精确表达。
+ * 多句需求 → 登录门控 → 邮箱回填已有句子 → 新增/删除句子 →
+ * 逐圈发射动画 → 单张合并圈结构图 → subscribe 保存 → 跳转 Dashboard。
  *
- * 三大叙事块之间用 AnimatePresence 交叉淡入淡出,不再硬切块:
- *   idle(待输入) ⇄ shred/clean(碎纸·清洗) ⇄ graph(发射·成网)
- *
- * 7 阶段状态机:
- *   idle   待输入(漂浮示例气泡 + 轮播 placeholder + 确认箭头)
- *   shred  碎纸(整句逐字/分词精确散裂飞散)
- *   clean  清洗(停用词变灰湮灭,保留有效根 token)
- *   round1 第一轮·细化替换(根词聚心 → refine 从根词发射飞向外圈, 连线随之从中心生长)
- *   round2 第二轮·关联扩展 + 隐藏 token(relate / amber hidden 再补入)
- *   web    成网(对称 circular + 虚线双箭头 + dash 表关联度 + hover 高亮)
- *   saved  确认保存(写 localStorage 'customRadar' → /login?kw=主根词)
- *
- * 「中心发射」叙事:清洗后根词聚到圆心(单根)/内圈(多根);round1 时 refine 新词
- * 像从所属根词「发射/裂变」出去,沿射线飞到外圈定位,连线随之从根词生长;原始根词
- * 同时半透明置顶为「替换前」存照,让"把根词替换/展开为新词"这一步肉眼可见。
- *
- * 纯前端:主样例「墨西哥/鞋子/市场」精调到极致;任意输入走规则分词 + 通用兜底,
- * 保证任何输入都跑完整流程不报错不卡死。prefers-reduced-motion 直达网状图。
+ * Phase 状态机:
+ *   idle    待输入(漂浮示例气泡 + 输入框)
+ *   shred   碎纸(整句逐字/分词精确散裂飞散)
+ *   clean   清洗(停用词变灰湮灭)
+ *   reveal  逐圈发射(新句子数据发射 ring 1..K)
+ *   web     成网(完整图 + 句子列表管理 + 保存)
  * ==========================================================================*/
 
-type Phase = 'idle' | 'shred' | 'clean' | 'round1' | 'round2' | 'web' | 'saved'
+type Phase = 'idle' | 'shred' | 'clean' | 'reveal' | 'web'
 
 /* ----------------------------------------------------------------- 静态数据 */
 
@@ -179,173 +170,23 @@ function cleanRoots(tokens: string[]): string[] {
     const fallback = tokens.find((t) => !STOPWORDS.has(t)) || tokens[0] || '外贸'
     roots.push(fallback)
   }
-  return roots.slice(0, 4) // 控制根数 → 三轮后总节点 ~16-24
+  return roots.slice(0, 4) // 控制根数 → 总节点 ~16-24
 }
 
-/** 取某根词的三轮映射:命中预设走预设,否则用通用池(按索引错位,避免雷同)。 */
-function mapFor(root: string, idx: number): RoundMap {
-  const preset = PRESET[root]
-  if (preset) return preset
-  const pick = (pool: ReadonlyArray<string>, n: number, off: number) =>
-    Array.from({ length: n }, (_, k) => pool[(off + k) % pool.length])
-  return {
-    refine: [root, ...pick(POOL_REFINE, 1, idx)],
-    relate: pick(POOL_RELATE, 2, idx),
-    hidden: pick(POOL_HIDDEN, 2, idx + 1),
-  }
-}
+/* ----------------------------------------------------------------- 辅助函数 */
 
-/* --------------------------------------------------------------- 图数据结构 */
-
-type NodeKind = 'root' | 'expand' | 'hidden'
-/** 入场轮次:1 = 第一轮(root + refine);2 = 第二轮(relate + hidden)。 */
-type Gen = 1 | 2
-
-interface GraphNode {
-  id: string
-  label: string
-  kind: NodeKind
-  /** 细分来源:root / refine / relate / hidden(kind 仍保留 root|expand|hidden 控色)。 */
-  role: 'root' | 'refine' | 'relate' | 'hidden'
-  gen: Gen // 入场轮次
-  root: string // 所属根词,用于 hover 关联 + 发射源定位
-  rootIndex: number // 第几个根词(0..n-1),决定内圈位置 / 射线方向
-  spoke: number // 该根词下扩展词的序号,决定沿根词射线散开的偏角
-  spokeTotal: number // 该根词下扩展词总数(用于均分偏角)
-  angle: number // 最终落位角(弧度);单根=纯射线均分,多根=围绕根词射线扇出
-}
-
-interface GraphEdge {
-  from: string
-  to: string
-  gen: Gen // 边的入场轮次:1 只画 root→refine;2 补 relate/hidden 及根间连线
-  /** 关联度 1(弱)~3(强):决定虚线疏密(越强越密)。 */
-  strength: number
-}
-
-interface Graph {
-  nodes: GraphNode[]
-  edges: GraphEdge[]
-  mainRoot: string
-  roots: string[] // 清洗后的有效根词(用于「替换前」半透明置顶存照)
-}
-
-/* 用 RoundMap 列表 + 根词序列统一组装图(本地与 AI 共用,保证边/角度/gen 一致)。 */
-function assemble(rootList: string[], maps: RoundMap[]): Graph {
-  const nodes: GraphNode[] = []
-  const edges: GraphEdge[] = []
-  const seen = new Set<string>()
-  const rootCount = rootList.length || 1
-
-  const add = (
-    label: string,
-    kind: NodeKind,
-    role: GraphNode['role'],
-    gen: Gen,
-    root: string,
-    rootIndex: number,
-  ): string | null => {
-    const id = `${role}:${label}`
-    if (seen.has(id)) return null
-    seen.add(id)
-    nodes.push({
-      id,
-      label,
-      kind,
-      role,
-      gen,
-      root,
-      rootIndex,
-      spoke: 0,
-      spokeTotal: 1,
-      angle: 0,
-    })
-    return id
-  }
-
-  rootList.forEach((root, idx) => {
-    const m = maps[idx]
-    const rootId = add(root, 'root', 'root', 1, root, idx)
-    const refineIds: string[] = []
-    // 第一轮:细化替换词,gen=1;边 root→refine 也是 gen=1
-    m.refine.forEach((label) => {
-      if (label === root) return // 避免根词与自身重复成节点
-      const id = add(label, 'expand', 'refine', 1, root, idx)
-      if (id) refineIds.push(id)
-      if (id && rootId) edges.push({ from: rootId, to: id, gen: 1, strength: 3 })
-    })
-    // 第二轮:关联词挂在第一轮细化词上(次强关联),gen=2
-    m.relate.forEach((label, k) => {
-      const id = add(label, 'expand', 'relate', 2, root, idx)
-      const anchor = refineIds[k % Math.max(refineIds.length, 1)] || rootId
-      if (id && anchor) edges.push({ from: anchor, to: id, gen: 2, strength: 2 })
-    })
-    // 第二轮:隐藏 token 挂根(弱但高价值关联,虚线最疏),gen=2
-    m.hidden.forEach((label) => {
-      const id = add(label, 'hidden', 'hidden', 2, root, idx)
-      if (id && rootId) edges.push({ from: rootId, to: id, gen: 2, strength: 1 })
-    })
+/** AI 不可用时:用本地预设把根词映射成圈结构 AIData(refine→圈1, relate→圈2, hidden→圈3 且标盲点)。 */
+function presetToAIData(roots: string[]): AIData {
+  const groups: AIGroup[] = roots.map((root, idx) => {
+    const m = PRESET[root] || {
+      refine: [root, POOL_REFINE[idx % POOL_REFINE.length]],
+      relate: [POOL_RELATE[idx % POOL_RELATE.length], POOL_RELATE[(idx + 1) % POOL_RELATE.length]],
+      hidden: [POOL_HIDDEN[idx % POOL_HIDDEN.length], POOL_HIDDEN[(idx + 1) % POOL_HIDDEN.length]],
+    }
+    const rings = [m.refine, m.relate, m.hidden].filter((r) => r && r.length)
+    return { root, rings, blindspots: m.hidden || [] }
   })
-
-  // 多根之间:相邻根词互连一条弱关联线(gen=2,成网后才补)
-  const rootIds = nodes.filter((n) => n.kind === 'root').map((n) => n.id)
-  for (let k = 0; k < rootIds.length - 1; k += 1) {
-    edges.push({ from: rootIds[k], to: rootIds[k + 1], gen: 2, strength: 1 })
-  }
-
-  /* ---- 「中心发射」布局角度 ----
-   * 单根:扩展词均分整圈(纯射线发射,根在圆心 r=0)。
-   * 多根:每个根占一个扇区(围绕该根的射线方向),其扩展词在扇区内扇形散开,
-   *       体现"每个根词各自向外迸发出新词"。 */
-  rootList.forEach((_root, idx) => {
-    const kids = nodes.filter((n) => n.kind !== 'root' && n.rootIndex === idx)
-    const total = Math.max(kids.length, 1)
-    // 该根词的主射线方向(多根均分一圈;单根任意,扩展词会铺满)
-    const base = rootCount === 1 ? -Math.PI / 2 : (idx / rootCount) * Math.PI * 2 - Math.PI / 2
-    // 扇区张角:多根时每根占 ~80% 的均分扇区,留缝隙;单根铺满整圈
-    const span = rootCount === 1 ? Math.PI * 2 : (Math.PI * 2 / rootCount) * 0.82
-    kids.forEach((kid, k) => {
-      kid.spoke = k
-      kid.spokeTotal = total
-      if (rootCount === 1) {
-        // 整圈均分(发射成完整一圈)
-        kid.angle = base + (k / total) * Math.PI * 2
-      } else {
-        // 扇区内居中扇形展开
-        const t = total === 1 ? 0.5 : k / (total - 1)
-        kid.angle = base + (t - 0.5) * span
-      }
-    })
-    // 根节点自身角度(多根:落在内圈,沿主射线方向;单根:圆心,角度无意义)
-    const rootNode = nodes.find((n) => n.kind === 'root' && n.rootIndex === idx)
-    if (rootNode) rootNode.angle = base
-  })
-
-  return {
-    nodes,
-    edges,
-    mainRoot: rootList[0] || '关键词',
-    roots: rootList.slice(),
-  }
-}
-
-/** 由根词构建完整三轮图(本地预设规则)。 */
-function buildGraph(roots: string[]): Graph {
-  const maps = roots.map((root, idx) => mapFor(root, idx))
-  return assemble(roots, maps)
-}
-
-/* ----------------------------------------------------- AI 接入(后端 /api/analyze) */
-
-interface AIGroup {
-  root: string
-  refine: string[]
-  relate: string[]
-  hidden: string[]
-}
-interface AIData {
-  roots: string[]
-  groups: AIGroup[]
+  return { roots, groups }
 }
 
 /** 后端 API base:生产由 VITE_API_BASE 注入(OSS+CDN 部署时指向 intel-api 域名),开发留空走 vite 代理。 */
@@ -356,40 +197,19 @@ async function fetchAnalyze(sentence: string): Promise<AIData> {
   const r = await fetch(API_BASE + '/api/analyze?q=' + encodeURIComponent(sentence))
   if (!r.ok) throw new Error('analyze http ' + r.status)
   const d = await r.json()
-  const groups: AIGroup[] = Array.isArray(d.groups)
-    ? d.groups.filter((g: Partial<AIGroup>): g is AIGroup => !!g && typeof g.root === 'string' && !!g.root)
-    : []
+  const groups: AIGroup[] = (Array.isArray(d.groups) ? d.groups : [])
+    .filter((g: Partial<AIGroup>): g is AIGroup => !!g && typeof g.root === 'string' && !!g.root)
+    .map((g: AIGroup) => ({
+      root: g.root,
+      rings: Array.isArray(g.rings) ? g.rings.filter((x) => Array.isArray(x)) : [],
+      blindspots: Array.isArray(g.blindspots) ? g.blindspots : [],
+    }))
   if (!groups.length) throw new Error('analyze empty')
   const roots: string[] = Array.isArray(d.roots) && d.roots.length ? d.roots : groups.map((g) => g.root)
   return { roots, groups }
 }
 
-/** 用 AI 返回的 groups 建图(复用 assemble,边/角度/gen 逻辑与本地一致)。 */
-function buildGraphFromAI(data: AIData): Graph {
-  const groups = data.groups.slice(0, 4)
-  const rootList = groups.map((g) => g.root)
-  const maps: RoundMap[] = groups.map((g) => ({
-    refine: (g.refine || []).slice(0, 3),
-    relate: (g.relate || []).slice(0, 3),
-    hidden: (g.hidden || []).slice(0, 3),
-  }))
-  const graph = assemble(rootList, maps)
-  graph.mainRoot = data.roots[0] || groups[0]?.root || '关键词'
-  return graph
-}
-
-/* ------------------------------------------------------------------ 几何/工具 */
-
-function polar(cx: number, cy: number, r: number, angle: number) {
-  return { x: cx + r * Math.cos(angle), y: cy + r * Math.sin(angle) }
-}
-
-/** 关联度 → 虚线疏密:精确表达,越强越密(dash 越长、gap 越小)。 */
-function dashFor(strength: number): string {
-  if (strength >= 3) return '8 3'
-  if (strength === 2) return '5 6'
-  return '2 9'
-}
+/* --------------------------------------------------------------- 字符散裂 */
 
 /** 字符级散裂:碎纸阶段把整句拆成单字符 + 确定性散裂向量(精确错位)。 */
 interface Shard {
@@ -495,8 +315,7 @@ function FloatingBubbles({
 
 /** 碎纸 / 清洗阶段:字符精确散裂归位;清洗时停用词字符灰化湮灭。 */
 function ShredField({ shards, phase }: { shards: Shard[]; phase: Phase }) {
-  const cleaning =
-    phase === 'clean' || phase === 'round1' || phase === 'round2' || phase === 'web'
+  const cleaning = phase === 'clean' || phase === 'reveal' || phase === 'web'
   return (
     <div className="relative flex min-h-[180px] flex-wrap items-center justify-center gap-x-1.5 gap-y-3 px-4">
       {shards.map((sh, i) => {
@@ -534,114 +353,33 @@ function ShredField({ shards, phase }: { shards: Shard[]; phase: Phase }) {
   )
 }
 
-/** 单个网状图节点(绝对定位,圆周坐标)。
- *  「中心发射」:扩展词初始落在所属根词位置(发射源),向外飞到 (x,y) 定位。 */
-function NodeChip({
-  node,
-  x,
-  y,
-  originX,
-  originY,
-  dimmed,
-  active,
-  delay,
-  reduced,
-  onEnter,
-  onLeave,
-}: {
-  node: GraphNode
-  x: number
-  y: number
-  originX: number // 发射源 x(根节点位置;根自身=自身位置)
-  originY: number // 发射源 y
-  dimmed: boolean
-  active: boolean
-  delay: number
-  reduced: boolean | null
-  onEnter: () => void
-  onLeave: () => void
+/** 单个网状图节点(绝对定位,圈坐标)。fontSize + ring color + instant 支持。 */
+function NodeChip({ node, x, y, originX, originY, fontSize, dimmed, active, delay, reduced, instant, onEnter, onLeave }: {
+  node: GraphNode; x: number; y: number; originX: number; originY: number; fontSize: number
+  dimmed: boolean; active: boolean; delay: number; reduced: boolean | null; instant: boolean
+  onEnter: () => void; onLeave: () => void
 }) {
   const isRoot = node.kind === 'root'
-  const isHidden = node.kind === 'hidden'
-  const isExpand = node.kind === 'expand'
-
+  const isBlind = node.kind === 'blind'
   const palette: CSSProperties = isRoot
-    ? {
-        color: '#06120F',
-        background: 'var(--color-brandd)',
-        border: '1px solid var(--color-brandd)',
-        fontWeight: 600,
-      }
-    : isHidden
-      ? {
-          color: 'var(--color-amber)',
-          background: 'rgba(180,121,31,.10)',
-          border: '1px solid rgba(180,121,31,.45)',
-          fontWeight: 500,
-        }
-      : {
-          color: 'rgba(255,255,255,.92)',
-          background: 'rgba(255,255,255,.06)',
-          border: '1px solid rgba(255,255,255,.16)',
-          fontWeight: 500,
-        }
-
-  // 发射偏移:扩展词从根词位置「裂变」出发,飞到自身定位(x,y)。根节点不发射。
+    ? { color: '#06120F', background: 'var(--color-brandd)', border: '1px solid var(--color-brandd)', fontWeight: 600 }
+    : isBlind
+      ? { color: 'var(--color-amber)', background: 'rgba(180,121,31,.10)', border: '1px solid rgba(180,121,31,.45)', fontWeight: 500 }
+      : { color: 'rgba(255,255,255,.92)', background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.16)', fontWeight: 500 }
   const launchX = isRoot ? 0 : originX - x
   const launchY = isRoot ? 0 : originY - y
-
   return (
     <motion.button
       type="button"
-      onMouseEnter={onEnter}
-      onMouseLeave={onLeave}
-      onFocus={onEnter}
-      onBlur={onLeave}
-      className="absolute z-10 inline-flex min-h-[44px] -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12.5px] leading-none whitespace-nowrap"
-      style={{
-        left: x,
-        top: y,
-        fontFamily: isHidden ? 'var(--font-mono)' : 'var(--font-sans)',
-        ...palette,
-      }}
-      initial={
-        reduced
-          ? { opacity: 1, scale: 1, x: 0, y: 0 }
-          : isExpand || isHidden
-            ? { opacity: 0, scale: 0.4, x: launchX, y: launchY }
-            : { opacity: 0, scale: 0.55, x: 0, y: 0 }
-      }
-      animate={{
-        opacity: dimmed ? 0.16 : 1,
-        scale: active ? 1.08 : 1,
-        x: 0,
-        y: 0,
-        boxShadow: active
-          ? isRoot
-            ? '0 0 0 4px rgba(79,179,158,.20)'
-            : isHidden
-              ? '0 0 0 4px rgba(180,121,31,.18)'
-              : '0 0 0 4px rgba(255,255,255,.10)'
-          : '0 0 0 0 transparent',
-      }}
-      transition={
-        reduced
-          ? { duration: 0 }
-          : {
-              duration: 0.6,
-              ease: [0.16, 1, 0.3, 1],
-              delay,
-              opacity: { duration: 0.4, delay },
-            }
-      }
+      onMouseEnter={onEnter} onMouseLeave={onLeave} onFocus={onEnter} onBlur={onLeave}
+      className="absolute z-10 inline-flex min-h-[44px] -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center gap-1.5 rounded-full px-3.5 leading-none whitespace-nowrap"
+      style={{ left: x, top: y, fontSize, fontFamily: isBlind ? 'var(--font-mono)' : 'var(--font-sans)', ...palette }}
+      initial={reduced || instant ? { opacity: 1, scale: 1, x: 0, y: 0 } : { opacity: 0, scale: 0.4, x: launchX, y: launchY }}
+      animate={{ opacity: dimmed ? 0.16 : 1, scale: active ? 1.08 : 1, x: 0, y: 0,
+        boxShadow: active ? (isRoot ? '0 0 0 4px rgba(79,179,158,.20)' : isBlind ? '0 0 0 4px rgba(180,121,31,.18)' : '0 0 0 4px rgba(255,255,255,.10)') : '0 0 0 0 transparent' }}
+      transition={reduced || instant ? { duration: 0 } : { duration: 0.6, ease: [0.16, 1, 0.3, 1], delay, opacity: { duration: 0.4, delay } }}
     >
-      {isHidden && (
-        <span
-          className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
-          style={{ background: 'var(--color-amber)' }}
-          aria-hidden
-        />
-      )}
+      {isBlind && <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: 'var(--color-amber)' }} aria-hidden />}
       {node.label}
     </motion.button>
   )
@@ -654,218 +392,139 @@ export function CustomizePage() {
   const nav = useNavigate()
   const reduced = useReducedMotion()
 
-  const initKw = sp.get('kw') || ''
-  const [kw, setKw] = useState(initKw)
-  const [phase, setPhase] = useState<Phase>('idle')
+  const email = sp.get('email') || (typeof window !== 'undefined' ? window.localStorage.getItem('intelEmail') || '' : '')
+  useEffect(() => { if (!email) nav('/login') }, [email, nav])
 
-  const [phIdx, setPhIdx] = useState(0) // 轮播 placeholder 索引
-  const [focus, setFocus] = useState<string | null>(null) // 网状图 hover 焦点
+  const [kw, setKw] = useState('')
+  const [phase, setPhase] = useState<Phase>('idle')
+  const [revealRing, setRevealRing] = useState(0)
+  const [sentences, setSentences] = useState<string[]>([])
+  const cacheRef = useRef<Map<string, AIData>>(new Map())
+  const [cacheVer, setCacheVer] = useState(0)
+  const [adding, setAdding] = useState<string | null>(null)
+  const prevIdsRef = useRef<Set<string>>(new Set())
+  const [busy, setBusy] = useState(false)
+
+  const [focus, setFocus] = useState<string | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const [stage, setStage] = useState({ w: 720, h: 540 })
-
-  // 计时器集中清理
   const timers = useRef<number[]>([])
-  const clearTimers = useCallback(() => {
-    timers.current.forEach((t) => window.clearTimeout(t))
-    timers.current = []
-  }, [])
+  const clearTimers = useCallback(() => { timers.current.forEach((t) => window.clearTimeout(t)); timers.current = [] }, [])
   useEffect(() => () => clearTimers(), [clearTimers])
 
-  // 流水线:确认时锁定句子 → 分词 → 清洗 → 建图(纯函数 memo,任意输入安全)
-  const [submitted, setSubmitted] = useState('')
-  const [aiData, setAiData] = useState<AIData | null>(null)
-  const [aiError, setAiError] = useState(false)
-  const [disc, setDisc] = useState<{ phase: string; region: string; done: boolean; sources: { domain: string; name: string; tier: string; status: string; rss: boolean }[] } | null>(null)
-  const discStarted = useRef(false)
-  const pollRef = useRef<number | null>(null)
-  const tokens = useMemo(() => (submitted ? segment(submitted) : []), [submitted])
-  const shards = useMemo(() => (tokens.length ? buildShards(tokens) : []), [tokens])
-  const roots = useMemo(() => (tokens.length ? cleanRoots(tokens) : []), [tokens])
-  // 图优先用 AI 返回;AI 失败时回退本地预设规则
-  const graph = useMemo<Graph | null>(() => {
-    if (aiData) return buildGraphFromAI(aiData)
-    if (aiError && roots.length) return buildGraph(roots)
-    return null
-  }, [aiData, aiError, roots])
-
-  /* placeholder 轮播:仅 idle 且输入为空时运行 */
+  /* 邮箱回填:拉取已有句子并重建缓存 */
   useEffect(() => {
-    if (phase !== 'idle' || kw.trim()) return
-    const id = window.setInterval(() => setPhIdx((p) => (p + 1) % SAMPLES.length), 2500)
-    return () => window.clearInterval(id)
-  }, [phase, kw])
+    if (!email) return
+    let alive = true
+    fetchRequirements(email)
+      .then(async (r) => {
+        if (!alive || !r.exists || !r.sentences.length) return
+        await Promise.all(r.sentences.map(async (s) => {
+          try { cacheRef.current.set(s, await fetchAnalyze(s)) }
+          catch { cacheRef.current.set(s, presetToAIData(cleanRoots(segment(s)))) }
+        }))
+        if (!alive) return
+        setSentences(r.sentences)
+        setCacheVer((v) => v + 1)
+        setRevealRing(99)
+        setPhase('web')
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [email])
 
-  /* 网状图容器测量(ResizeObserver,无逐帧 setState → 响应式半径) */
+  /* 合并所有句子的图 */
+  const graph = useMemo<Graph | null>(() => {
+    void cacheVer
+    const datas = sentences.map((s) => cacheRef.current.get(s)).filter(Boolean) as AIData[]
+    if (!datas.length) return null
+    return buildGraph(mergeAnalyses(datas))
+  }, [sentences, cacheVer])
+
+  /* 新增一句需求 */
+  const addSentence = useCallback((raw: string) => {
+    const v = raw.trim()
+    if (!v || sentences.includes(v)) return
+    prevIdsRef.current = new Set((graph?.nodes || []).map((n) => n.id))
+    clearTimers()
+    setAdding(v); setKw(''); setRevealRing(0)
+    const land = (data: AIData) => {
+      clearTimers()   // analyze 快速返回时,清掉待执行的 shred→clean 计时器,避免把 reveal/web 打回 clean
+      cacheRef.current.set(v, data)
+      setSentences((prev) => prev.includes(v) ? prev : [...prev, v])
+      setCacheVer((x) => x + 1)
+      setAdding(null)
+      const merged = buildGraph(mergeAnalyses([...sentences.map((s) => cacheRef.current.get(s)!), data].filter(Boolean) as AIData[]))
+      const K = Math.max(1, merged.maxRing)
+      if (reduced) { setRevealRing(99); setPhase('web'); return }
+      setPhase('reveal')
+      for (let k = 1; k <= K; k += 1) timers.current.push(window.setTimeout(() => setRevealRing(k), 250 + (k - 1) * 700))
+      timers.current.push(window.setTimeout(() => { setRevealRing(99); setPhase('web') }, 250 + K * 700))
+    }
+    fetchAnalyze(v).then(land).catch(() => land(presetToAIData(cleanRoots(segment(v)))))
+    if (reduced) { setPhase('clean'); return }
+    setPhase('shred')
+    timers.current.push(window.setTimeout(() => setPhase('clean'), 1300))
+  }, [sentences, graph, reduced, clearTimers])
+
+  /* 删除一句需求 */
+  const deleteSentence = useCallback((s: string) => {
+    cacheRef.current.delete(s)
+    setSentences((prev) => prev.filter((x) => x !== s))
+    setCacheVer((x) => x + 1)
+    prevIdsRef.current = new Set()
+    setRevealRing(99)
+  }, [])
+
+  /* 保存并跳转 Dashboard */
+  const save = useCallback(async () => {
+    if (!email || !sentences.length || busy) return
+    setBusy(true)
+    try { await subscribe(email, sentences) } catch { /* 失败也进 dashboard */ }
+    nav('/dashboard?email=' + encodeURIComponent(email))
+  }, [email, sentences, busy, nav])
+
+  /* 碎纸阶段拆分 token */
+  const tokens = useMemo(() => (adding ? segment(adding) : []), [adding])
+  const shards = useMemo(() => (tokens.length ? buildShards(tokens) : []), [tokens])
+
+  /* 网状图容器测量 */
   useEffect(() => {
     const el = stageRef.current
     if (!el) return
-    const ro = new ResizeObserver((entries) => {
-      const r = entries[0]?.contentRect
-      if (r) setStage({ w: r.width, h: r.height })
-    })
+    const ro = new ResizeObserver((entries) => { const r = entries[0]?.contentRect; if (r) setStage({ w: r.width, h: r.height }) })
     ro.observe(el)
     return () => ro.disconnect()
   }, [phase])
 
-  /* 阶段推进链:confirm → shred → clean → round1 → round2 → web。
-   * 直接由事件处理器调用(传入锁定的句子),不走 effect,避免级联渲染。 */
-  const runSequence = useCallback((sentence: string) => {
-    setSubmitted(sentence)
-    setAiData(null)
-    setAiError(false)
-    clearTimers()
-    // 并行发起 AI 分析(碎纸/清洗动画期间等待返回)
-    fetchAnalyze(sentence)
-      .then(setAiData)
-      .catch(() => setAiError(true))
-    if (reduced) {
-      // 降级:停在 clean,等 AI 返回后由下方 effect 直达网状图
-      setPhase('clean')
-      return
-    }
-    setPhase('shred')
-    timers.current.push(window.setTimeout(() => setPhase('clean'), 1300))
-  }, [clearTimers, reduced])
+  /* 像素布局 */
+  const placed = useMemo<PlacedNode[]>(() => (graph ? layoutGraph(graph, stage) : []), [graph, stage])
+  const posById = useMemo(() => { const m = new Map<string, { x: number; y: number }>(); placed.forEach((p) => m.set(p.node.id, { x: p.x, y: p.y })); return m }, [placed])
+  // 当前可见节点(逐圈 reveal 门控):旧节点恒显;新节点需 ring<=revealRing。边须两端皆可见才画。
+  const visibleIds = useMemo(() => {
+    const s = new Set<string>()
+    placed.forEach((p) => { if (prevIdsRef.current.has(p.node.id) || p.node.ring <= revealRing) s.add(p.node.id) })
+    return s
+  }, [placed, revealRing])
 
-  const confirm = (e?: FormEvent) => {
-    e?.preventDefault()
-    const v = kw.trim()
-    if (!v) return
-    runSequence(v)
-  }
-
-  const reset = () => {
-    clearTimers()
-    setSubmitted('')
-    setFocus(null)
-    setAiData(null)
-    setAiError(false)
-    setDisc(null)
-    discStarted.current = false
-    if (pollRef.current) {
-      window.clearInterval(pollRef.current)
-      pollRef.current = null
-    }
-    setPhase('idle')
-  }
-
-  // clean 阶段:等 AI 返回(或失败回退)后,推进三轮成网
-  useEffect(() => {
-    if (phase !== 'clean') return
-    if (!aiData && !aiError) return
-    if (reduced) {
-      setPhase('web')
-      return
-    }
-    // 节律略放慢,给「根词聚心 → 发射成圈 → 补关联」留足呼吸
-    const seq: Array<[number, Phase]> = [
-      [900, 'round1'],
-      [2400, 'round2'],
-      [3900, 'web'],
-    ]
-    seq.forEach(([ms, p]) => timers.current.push(window.setTimeout(() => setPhase(p), ms)))
-  }, [phase, aiData, aiError, reduced])
-
-  // web 阶段:发起异步发现(秒回 job_id),轮询 /api/discover_status 渐进展示直到 done
-  useEffect(() => {
-    if (phase !== 'web' || discStarted.current || !submitted) return
-    discStarted.current = true
-    fetch(API_BASE + '/api/discover?q=' + encodeURIComponent(submitted))
-      .then((r) => r.json())
-      .then((d) => {
-        const jid = d.job_id
-        if (!jid) return
-        const poll = () => {
-          fetch(API_BASE + '/api/discover_status?id=' + jid)
-            .then((r) => r.json())
-            .then((j) => {
-              setDisc(j)
-              if (j.done && pollRef.current) {
-                window.clearInterval(pollRef.current)
-                pollRef.current = null
-              }
-            })
-            .catch(() => {})
-        }
-        poll()
-        pollRef.current = window.setInterval(poll, 3000)
-      })
-      .catch(() => {})
-  }, [phase, submitted])
-
-  // 卸载时清理轮询
-  useEffect(() => () => { if (pollRef.current) window.clearInterval(pollRef.current) }, [])
-
-  const save = () => {
-    if (!graph) return
-    try {
-      const payload = {
-        query: submitted,
-        nodes: graph.nodes.map((n) => ({ id: n.id, label: n.label, kind: n.kind, root: n.root })),
-        edges: graph.edges,
-        mainRoot: graph.mainRoot,
-        savedAt: Date.now(),
-      }
-      window.localStorage.setItem('customRadar', JSON.stringify(payload))
-    } catch {
-      // localStorage 不可用时静默降级,不阻断跳转
-    }
-    setPhase('saved')
-    const main = graph.mainRoot
-    timers.current.push(window.setTimeout(() => nav('/login?kw=' + encodeURIComponent(main)), 600))
-  }
-
-  /* ----- 网状图几何(「中心发射」:根聚心/内圈,扩展词在外圈) ----- */
-  const cx = stage.w / 2
-  const cy = stage.h / 2
-  const radius = Math.max(120, Math.min(stage.w, stage.h) / 2 - 84)
-  // 多根时根词落在内圈小环;单根落在正圆心(r=0)
-  const rootCount = graph ? graph.roots.length : 1
-  const innerR = rootCount <= 1 ? 0 : Math.max(58, radius * 0.34)
-
-  const placed = useMemo(() => {
-    if (!graph) return []
-    return graph.nodes.map((n) => {
-      const r = n.kind === 'root' ? innerR : radius
-      return { node: n, ...polar(cx, cy, r, n.angle) }
-    })
-  }, [graph, cx, cy, radius, innerR])
-
-  const posById = useMemo(() => {
-    const m = new Map<string, { x: number; y: number }>()
-    placed.forEach((p) => m.set(p.node.id, { x: p.x, y: p.y }))
-    return m
-  }, [placed])
-
-  // 每个扩展词的「发射源」= 其所属根节点位置(用于从根词裂变飞出)
-  const originById = useMemo(() => {
-    const rootPos = new Map<number, { x: number; y: number }>()
-    placed.forEach((p) => {
-      if (p.node.kind === 'root') rootPos.set(p.node.rootIndex, { x: p.x, y: p.y })
-    })
-    const m = new Map<string, { x: number; y: number }>()
-    placed.forEach((p) => {
-      const src = rootPos.get(p.node.rootIndex) || { x: cx, y: cy }
-      m.set(p.node.id, src)
-    })
-    return m
-  }, [placed, cx, cy])
-
-  // hover 时:与焦点节点相连的边/节点高亮,其余淡化
+  /* hover 邻居高亮 */
   const neighborIds = useMemo(() => {
     if (!focus || !graph) return null
     const set = new Set<string>([focus])
-    graph.edges.forEach((e) => {
-      if (e.from === focus) set.add(e.to)
-      if (e.to === focus) set.add(e.from)
-    })
+    graph.edges.forEach((e) => { if (e.from === focus) set.add(e.to); if (e.to === focus) set.add(e.from) })
     return set
   }, [focus, graph])
 
-  // 当前阶段允许入场的最大轮次:round1 只显示 gen=1;round2/web/saved 显示全部
-  const maxGen: Gen = phase === 'round1' ? 1 : 2
+  /* 步骤指示标签 */
+  const stepLabel: Record<Phase, string> = {
+    idle: '00 · 等待需求输入',
+    shred: '01 · 分词拆解',
+    clean: '02 · 清洗停用词',
+    reveal: '03 · 逐圈发射',
+    web: '04 · 关键词情报网络',
+  }
 
-  /* 三大叙事块归并为单一 AnimatePresence 的 stage key,实现交叉淡入淡出 */
+  /* 叙事块分组:idle / shred·clean / graph */
   const block: 'idle' | 'shred' | 'graph' =
     phase === 'idle'
       ? 'idle'
@@ -873,21 +532,15 @@ export function CustomizePage() {
         ? 'shred'
         : 'graph'
 
-  /* 顶部步骤指示(情报终端编号) */
-  const stepLabel: Record<Phase, string> = {
-    idle: '00 · 等待需求输入',
-    shred: '01 · 分词拆解',
-    clean: '02 · 清洗停用词',
-    round1: '03 · 第一轮 · 根词发射 · 细化替换',
-    round2: '04 · 第二轮 · 关联扩展',
-    web: '05 · 关键词情报网络',
-    saved: '06 · 已保存雷达',
-  }
-
-  // 交叉淡入淡出的统一过渡(reduced 时瞬时)
+  /* 过渡时间(reduced 时瞬时) */
   const crossfade = reduced
     ? { duration: 0 }
     : { duration: 0.55, ease: [0.16, 1, 0.3, 1] as const }
+
+  /* 几何常量(用于 SVG 参考圆/准星) */
+  const cx = stage.w / 2
+  const cy = stage.h / 2
+  const radius = Math.max(120, Math.min(stage.w, stage.h) / 2 - 84)
 
   /* ---------------------------------------------------------------- 渲染 */
   return (
@@ -919,7 +572,7 @@ export function CustomizePage() {
           </div>
         </div>
 
-        {/* ============ 三大叙事块统一交叉淡入淡出(idle / shred·clean / graph) ============ */}
+        {/* ============ 三大叙事块统一交叉淡入淡出 ============ */}
         <AnimatePresence mode="wait" initial={false}>
           {/* ===================== 阶段0 待输入 ===================== */}
           {block === 'idle' && (
@@ -944,10 +597,10 @@ export function CustomizePage() {
                   说出你想做的外贸生意
                 </h1>
                 <p className="mb-9 text-[15px]" style={{ color: 'rgba(255,255,255,.58)' }}>
-                  拆解 → 清洗 → 三轮扩展 → 成网。点四周示例,或自己写一句。
+                  拆解 → 清洗 → 圈层扩展 → 成网。点四周示例,或自己写一句。
                 </p>
 
-                <form onSubmit={confirm} className="relative mx-auto flex items-center gap-2">
+                <form onSubmit={(e) => { e.preventDefault(); addSentence(kw) }} className="relative mx-auto flex items-center gap-2">
                   <div
                     className="flex min-h-[56px] flex-1 items-center gap-2.5 rounded-full px-5 transition-all"
                     style={{
@@ -963,7 +616,7 @@ export function CustomizePage() {
                       autoFocus
                       value={kw}
                       onChange={(e) => setKw(e.target.value)}
-                      placeholder={SAMPLES[phIdx]}
+                      placeholder={SAMPLES[0]}
                       aria-label="输入你的外贸需求"
                       className="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-[rgba(255,255,255,.34)] sm:text-[17px]"
                       style={{ color: '#fff' }}
@@ -1020,22 +673,17 @@ export function CustomizePage() {
                 </p>
               </div>
               <ShredField shards={shards} phase={phase} />
-              {phase === 'clean' && !aiData && !aiError && (
+              {phase === 'clean' && adding && (
                 <div className="mt-8 flex items-center gap-2 font-mono text-[12px]" style={{ color: 'rgba(255,255,255,.5)' }}>
                   <span className="h-1.5 w-1.5 rounded-full bg-brandd pulse-dot" />
                   AI 正在推演关键词网络…
                 </div>
               )}
-              {phase === 'clean' && aiError && (
-                <div className="mt-8 font-mono text-[12px]" style={{ color: 'var(--color-amber)' }}>
-                  AI 暂不可用,已用内置图谱兜底继续
-                </div>
-              )}
             </motion.section>
           )}
 
-          {/* ===================== 阶段3-6 网状图(发射 → 成网) ===================== */}
-          {block === 'graph' && graph && (
+          {/* ===================== 阶段3-4 网状图(发射 → 成网) ===================== */}
+          {block === 'graph' && (
             <motion.section
               key="block-graph"
               className="flex flex-1 flex-col items-center px-4 pb-10"
@@ -1049,188 +697,136 @@ export function CustomizePage() {
                   className="mb-1.5 font-mono text-[11px] tracking-[0.2em]"
                   style={{ color: 'rgba(255,255,255,.4)' }}
                 >
-                  {phase === 'round1'
-                    ? 'NET · 第一轮 · 根词发射 · 媒体/官方常用词'
-                    : phase === 'round2'
-                      ? 'NET · 第二轮 · 关联扩展 + 隐藏盲点'
-                      : 'NET · 关键词情报网络'}
+                  {phase === 'reveal' ? 'NET · 逐圈发射 · 情报网络生长中' : 'NET · 关键词情报网络'}
                 </div>
                 <p className="text-[13px]" style={{ color: 'rgba(255,255,255,.55)' }}>
-                  {phase === 'round2' || phase === 'web' || phase === 'saved' ? (
-                    <>
-                      亮绿为根词、白色为扩展、
-                      <span style={{ color: 'var(--color-amber)' }}>琥珀为你没想到的高相关盲点</span>
-                      ;虚线越密 = 关联越强,悬停可高亮脉络。
-                    </>
-                  ) : (
-                    '根词聚到中心,新词从根词发射飞出、围成一圈 —— 这就是「替换/展开为新词」'
-                  )}
+                  亮绿为根词、白色为扩展、
+                  <span style={{ color: 'var(--color-amber)' }}>琥珀为你没想到的高相关盲点</span>
+                  ;虚线越密 = 关联越强,悬停可高亮脉络。
                 </p>
               </div>
 
-              {/* 「替换前」存照:清洗后的有效根词半透明置顶,与中心新词形成「前→后」对照 */}
-              <div
-                className="mb-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5"
-                aria-hidden
-              >
-                <span className="font-mono text-[10px] tracking-[0.18em]" style={{ color: 'rgba(255,255,255,.3)' }}>
-                  替换前 ·
-                </span>
-                {graph.roots.map((r) => (
-                  <motion.span
-                    key={`ghost-${r}`}
-                    className="font-disp text-[13px] leading-none"
-                    style={{ color: 'rgba(255,255,255,.34)', textDecoration: 'none' }}
-                    initial={reduced ? false : { opacity: 0, y: -6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-                  >
-                    {r}
-                  </motion.span>
-                ))}
-                <ArrowRight size={12} weight="bold" style={{ color: 'rgba(79,179,158,.7)' }} />
-                <span className="font-mono text-[10px] tracking-[0.18em]" style={{ color: 'rgba(79,179,158,.7)' }}>
-                  发射成新词
-                </span>
-              </div>
+              {/* 句子列表管理面板(web / reveal 阶段) */}
+              {(phase === 'web' || phase === 'reveal') && (
+                <div className="w-full max-w-[760px] mx-auto mb-3">
+                  <div className="mb-2 font-mono text-[11px] tracking-[0.2em]" style={{ color: 'rgba(255,255,255,.42)' }}>
+                    我的需求 · {sentences.length} 条
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {sentences.map((s) => (
+                      <div key={s} className="flex items-center justify-between gap-2 rounded-[10px] px-3 py-2"
+                        style={{ background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.1)' }}>
+                        <span className="text-[13px]" style={{ color: 'rgba(255,255,255,.85)' }}>{s}</span>
+                        <button type="button" onClick={() => deleteSentence(s)} aria-label="删除这条需求"
+                          className="shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center text-[14px] cursor-pointer" style={{ color: 'rgba(255,255,255,.4)' }}>🗑</button>
+                      </div>
+                    ))}
+                  </div>
+                  <form onSubmit={(e) => { e.preventDefault(); addSentence(kw) }} className="mt-2 flex items-center gap-2">
+                    <input value={kw} onChange={(e) => setKw(e.target.value)} placeholder="再加一句需求…"
+                      className="min-w-0 flex-1 rounded-full px-4 py-2.5 text-[14px] outline-none"
+                      style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.16)', color: '#fff' }} />
+                    <button type="submit" disabled={!kw.trim()} className="shrink-0 rounded-full px-4 py-2.5 text-[13px] font-medium disabled:opacity-40"
+                      style={{ background: 'var(--color-brand)', color: '#fff' }}>➕ 添加</button>
+                  </form>
+                </div>
+              )}
 
               {/* 网状图舞台 */}
-              <div
-                ref={stageRef}
-                className="relative w-full"
-                style={{ maxWidth: 760, height: 'min(62vh, 540px)', minHeight: 380 }}
-                onMouseLeave={() => setFocus(null)}
-              >
-                {/* SVG 连线层:虚线 + 双箭头 marker,dash 疏密表关联度,分轮生长 */}
-                <svg
-                  className="pointer-events-none absolute inset-0 h-full w-full"
-                  style={{ overflow: 'visible' }}
-                  aria-hidden
+              {graph && (
+                <div
+                  ref={stageRef}
+                  className="relative w-full"
+                  style={{ maxWidth: 760, height: 'min(62vh, 540px)', minHeight: 380 }}
+                  onMouseLeave={() => setFocus(null)}
                 >
-                  <defs>
-                    <marker
-                      id="arrow-on"
-                      viewBox="0 0 10 10"
-                      refX="8"
-                      refY="5"
-                      markerWidth="6"
-                      markerHeight="6"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M0,1 L9,5 L0,9" fill="none" stroke="rgba(79,179,158,.9)" strokeWidth="1.5" />
-                    </marker>
-                    <marker
-                      id="arrow-dim"
-                      viewBox="0 0 10 10"
-                      refX="8"
-                      refY="5"
-                      markerWidth="6"
-                      markerHeight="6"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M0,1 L9,5 L0,9" fill="none" stroke="rgba(255,255,255,.2)" strokeWidth="1.5" />
-                    </marker>
-                  </defs>
+                  {/* SVG 连线层:虚线 + 双箭头 marker,dash 疏密表关联度 */}
+                  <svg
+                    className="pointer-events-none absolute inset-0 h-full w-full"
+                    style={{ overflow: 'visible' }}
+                    aria-hidden
+                  >
+                    <defs>
+                      <marker
+                        id="arrow-on"
+                        viewBox="0 0 10 10"
+                        refX="8"
+                        refY="5"
+                        markerWidth="6"
+                        markerHeight="6"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M0,1 L9,5 L0,9" fill="none" stroke="rgba(79,179,158,.9)" strokeWidth="1.5" />
+                      </marker>
+                      <marker
+                        id="arrow-dim"
+                        viewBox="0 0 10 10"
+                        refX="8"
+                        refY="5"
+                        markerWidth="6"
+                        markerHeight="6"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M0,1 L9,5 L0,9" fill="none" stroke="rgba(255,255,255,.2)" strokeWidth="1.5" />
+                      </marker>
+                    </defs>
 
-                  {/* 同心定位环 + 准星(情报终端感) */}
-                  <circle cx={cx} cy={cy} r={radius} fill="none" stroke="rgba(255,255,255,.06)" strokeWidth={1} />
-                  <circle cx={cx} cy={cy} r={radius * 0.6} fill="none" stroke="rgba(255,255,255,.05)" strokeWidth={1} />
-                  <line x1={cx - radius} y1={cy} x2={cx + radius} y2={cy} stroke="rgba(255,255,255,.04)" strokeWidth={1} />
-                  <line x1={cx} y1={cy - radius} x2={cx} y2={cy + radius} stroke="rgba(255,255,255,.04)" strokeWidth={1} />
+                    {/* 同心定位环 + 准星(情报终端感) */}
+                    <circle cx={cx} cy={cy} r={radius} fill="none" stroke="rgba(255,255,255,.06)" strokeWidth={1} />
+                    <circle cx={cx} cy={cy} r={radius * 0.6} fill="none" stroke="rgba(255,255,255,.05)" strokeWidth={1} />
+                    <line x1={cx - radius} y1={cy} x2={cx + radius} y2={cy} stroke="rgba(255,255,255,.04)" strokeWidth={1} />
+                    <line x1={cx} y1={cy - radius} x2={cx} y2={cy + radius} stroke="rgba(255,255,255,.04)" strokeWidth={1} />
 
-                  <AnimatePresence>
+                    {/* 边层 */}
                     {graph.edges.map((e, i) => {
-                      // 分轮画线:round1 只画 gen=1(root→refine);round2+ 才补 gen=2
-                      if (e.gen > maxGen) return null
-                      const a = posById.get(e.from)
-                      const b = posById.get(e.to)
+                      if (!visibleIds.has(e.from) || !visibleIds.has(e.to)) return null
+                      const a = posById.get(e.from); const b = posById.get(e.to)
                       if (!a || !b) return null
                       const involved = !neighborIds || (neighborIds.has(e.from) && neighborIds.has(e.to))
                       const lit = !!focus && involved
                       const opacity = neighborIds ? (involved ? 0.92 : 0.05) : 0.32 + e.strength * 0.08
-                      // 端点回缩,避免箭头戳进节点
-                      const dx = b.x - a.x
-                      const dy = b.y - a.y
-                      const len = Math.hypot(dx, dy) || 1
-                      const pad = 30
-                      const x1 = a.x + (dx / len) * pad
-                      const y1 = a.y + (dy / len) * pad
-                      const x2 = b.x - (dx / len) * pad
-                      const y2 = b.y - (dy / len) * pad
-                      // round1 的边随发射同步生长(从根词向外),稍晚于节点
-                      const growDelay = e.gen === 1 ? 0.35 + (i % 8) * 0.05 : 0.2 + (i % 8) * 0.04
+                      const dx = b.x - a.x, dy = b.y - a.y; const len = Math.hypot(dx, dy) || 1; const pad = 30
+                      const x1 = a.x + (dx / len) * pad, y1 = a.y + (dy / len) * pad
+                      const x2 = b.x - (dx / len) * pad, y2 = b.y - (dy / len) * pad
                       return (
-                        <motion.line
-                          key={`${e.from}->${e.to}-${i}`}
-                          x1={x1}
-                          y1={y1}
-                          x2={x2}
-                          y2={y2}
-                          stroke={lit ? 'rgba(79,179,158,.85)' : 'rgba(255,255,255,.42)'}
-                          strokeWidth={lit ? 1.5 : 1}
-                          strokeDasharray={dashFor(e.strength)}
+                        <line key={`${e.from}->${e.to}-${i}`} x1={x1} y1={y1} x2={x2} y2={y2}
+                          stroke={lit ? 'rgba(79,179,158,.85)' : 'rgba(255,255,255,.42)'} strokeWidth={lit ? 1.5 : 1}
+                          strokeDasharray={dashFor(e.strength)} opacity={opacity}
                           markerStart={lit ? 'url(#arrow-on)' : 'url(#arrow-dim)'}
                           markerEnd={lit ? 'url(#arrow-on)' : 'url(#arrow-dim)'}
-                          initial={reduced ? { opacity } : { opacity: 0, pathLength: 0 }}
-                          animate={{ opacity, pathLength: 1 }}
-                          exit={reduced ? { opacity: 0 } : { opacity: 0 }}
-                          transition={
-                            reduced
-                              ? { duration: 0 }
-                              : {
-                                  opacity: { duration: 0.4, delay: growDelay },
-                                  pathLength: { duration: 0.6, delay: growDelay, ease: 'easeOut' },
-                                }
-                          }
                         />
                       )
                     })}
-                  </AnimatePresence>
-                </svg>
+                  </svg>
 
-                {/* 节点层(分轮入场 + 中心发射) */}
-                {placed.map((p) => {
-                  // 分轮入场:gen 大于当前 maxGen 的节点先不渲染(relate/hidden 第二轮才进)
-                  if (p.node.gen > maxGen) return null
-                  const dimmed = !!neighborIds && !neighborIds.has(p.node.id)
-                  const active = focus === p.node.id
-                  const origin = originById.get(p.node.id) || { x: cx, y: cy }
-                  // 同根扩展词按 spoke 序号 stagger,营造「逐个裂变发射」节奏
-                  const delay =
-                    p.node.kind === 'root'
-                      ? 0.05 + p.node.rootIndex * 0.06
-                      : 0.25 + p.node.spoke * 0.08 + (p.node.gen === 2 ? 0.1 : 0)
-                  return (
-                    <NodeChip
-                      key={p.node.id}
-                      node={p.node}
-                      x={p.x}
-                      y={p.y}
-                      originX={origin.x}
-                      originY={origin.y}
-                      dimmed={dimmed}
-                      active={active}
-                      delay={delay}
-                      reduced={reduced}
-                      onEnter={() => setFocus(p.node.id)}
-                      onLeave={() => setFocus(null)}
-                    />
-                  )
-                })}
+                  {/* 节点层 */}
+                  {placed.map((p) => {
+                    const isNew = !prevIdsRef.current.has(p.node.id)
+                    if (isNew && p.node.ring > revealRing) return null
+                    const dimmed = !!neighborIds && !neighborIds.has(p.node.id)
+                    const active = focus === p.node.id
+                    const delay = p.node.kind === 'root' ? 0.05 + p.node.rootIndex * 0.06 : 0.2
+                    return (
+                      <NodeChip key={p.node.id} node={p.node} x={p.x} y={p.y} originX={p.originX} originY={p.originY}
+                        fontSize={p.fontSize} dimmed={dimmed} active={active} delay={delay} reduced={reduced}
+                        instant={!isNew} onEnter={() => setFocus(p.node.id)} onLeave={() => setFocus(null)} />
+                    )
+                  })}
 
-                {/* 中心锚点(柔光) */}
-                <div
-                  className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center"
-                  aria-hidden
-                >
-                  <div className="font-mono text-[10px] tracking-[0.3em]" style={{ color: 'rgba(255,255,255,.26)' }}>
-                    RADAR
-                  </div>
-                  <div className="font-disp text-[15px]" style={{ color: 'rgba(255,255,255,.48)' }}>
-                    {graph.mainRoot}
+                  {/* 中心锚点(柔光) */}
+                  <div
+                    className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center"
+                    aria-hidden
+                  >
+                    <div className="font-mono text-[10px] tracking-[0.3em]" style={{ color: 'rgba(255,255,255,.26)' }}>
+                      RADAR
+                    </div>
+                    <div className="font-disp text-[15px]" style={{ color: 'rgba(255,255,255,.48)' }}>
+                      {graph.mainRoot}
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* 图例 */}
               <div
@@ -1244,58 +840,13 @@ export function CustomizePage() {
                   <span className="h-2.5 w-2.5 rounded-full" style={{ background: 'rgba(255,255,255,.5)' }} /> 扩展词
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--color-amber)' }} /> 隐藏 token
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--color-amber)' }} /> 隐藏盲点
                 </span>
               </div>
 
-              {/* AI 全网发现的信源(异步:秒发起 → 轮询渐进展示) */}
-              {(phase === 'web' || phase === 'saved') && disc && (
-                <div className="w-full max-w-[760px] mx-auto mb-7">
-                  <div className="mb-3 font-mono text-[11px] tracking-[0.2em]" style={{ color: 'rgba(255,255,255,.42)' }}>
-                    SRC · AI 全网发现的信源{disc.region ? ` · ${disc.region}` : ''}
-                    {!disc.done && <span className="text-brandd"> · 探活验证中…</span>}
-                  </div>
-                  {disc.phase === 'planning' && (
-                    <div className="flex items-center gap-2 text-[13px]" style={{ color: 'rgba(255,255,255,.55)' }}>
-                      <span className="h-[7px] w-[7px] rounded-full bg-brandd pulse-dot" />
-                      AI 正在规划查询 + 全网搜索…
-                    </div>
-                  )}
-                  {disc.sources.filter((s) => s.status !== 'dead').length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {disc.sources
-                        .filter((s) => s.status !== 'dead')
-                        .map((s) => {
-                          const verifying = s.status === 'verifying'
-                          const tc = s.tier === 'official' ? 'var(--color-brandd)' : s.tier === 'authority' ? 'rgba(255,255,255,.82)' : s.tier === 'local' ? 'rgba(255,255,255,.5)' : 'rgba(255,255,255,.35)'
-                          const tl = s.tier === 'official' ? '官方' : s.tier === 'authority' ? '权威' : s.tier === 'local' ? '地方' : '自媒体'
-                          return (
-                            <span
-                              key={s.domain}
-                              className="rise inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px]"
-                              style={{ background: 'rgba(255,255,255,.05)', border: '1px solid rgba(255,255,255,.12)', opacity: verifying ? 0.45 : 1 }}
-                            >
-                              <span className="h-1.5 w-1.5 rounded-full" style={{ background: verifying ? 'rgba(255,255,255,.4)' : tc }} />
-                              <span style={{ color: 'rgba(255,255,255,.9)' }}>{s.name || s.domain}</span>
-                              {verifying ? (
-                                <span className="font-mono text-[9px]" style={{ color: 'rgba(255,255,255,.4)' }}>验证中</span>
-                              ) : (
-                                <>
-                                  <span className="font-mono text-[10px]" style={{ color: tc }}>{tl}</span>
-                                  {s.rss && <span className="font-mono text-[9px] text-brandd">RSS</span>}
-                                </>
-                              )}
-                            </span>
-                          )
-                        })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* 阶段6 保存动作(成网后浮现) */}
+              {/* 保存 / 重置 */}
               <AnimatePresence>
-                {(phase === 'web' || phase === 'saved') && (
+                {phase === 'web' && (
                   <motion.div
                     className="flex flex-wrap items-center justify-center gap-4"
                     initial={reduced ? false : { opacity: 0, y: 12 }}
@@ -1306,26 +857,31 @@ export function CustomizePage() {
                     <button
                       type="button"
                       onClick={save}
-                      disabled={phase === 'saved'}
+                      disabled={busy || !sentences.length}
                       className="inline-flex min-h-[48px] cursor-pointer items-center gap-2 rounded-full px-7 font-medium transition-colors disabled:opacity-60"
                       style={{ background: 'var(--color-brand)', color: '#fff' }}
-                      onMouseEnter={(e) => {
-                        if (phase !== 'saved') e.currentTarget.style.background = 'var(--color-brandh)'
-                      }}
-                      onMouseLeave={(e) => (e.currentTarget.style.background = 'var(--color-brand)')}
+                      onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-brandh)' }}
+                      onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--color-brand)' }}
                     >
                       <FloppyDisk size={18} weight="bold" />
-                      {phase === 'saved' ? '已保存,正在进入…' : '保存我的雷达'}
-                      {phase !== 'saved' && <ArrowRight size={16} weight="bold" />}
+                      {busy ? '保存中…' : '保存我的雷达 →'}
                     </button>
                     <button
                       type="button"
-                      onClick={reset}
+                      onClick={() => {
+                        clearTimers()
+                        setSentences([])
+                        cacheRef.current.clear()
+                        setCacheVer((v) => v + 1)
+                        prevIdsRef.current = new Set()
+                        setRevealRing(0)
+                        setPhase('idle')
+                      }}
                       className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 px-4 text-[14px]"
                       style={{ color: 'rgba(255,255,255,.6)' }}
                     >
                       <ArrowCounterClockwise size={15} weight="bold" />
-                      重新输入
+                      重新开始
                     </button>
                   </motion.div>
                 )}

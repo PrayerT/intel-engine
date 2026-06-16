@@ -96,18 +96,44 @@ def _process_disc(c):
             "region": c.get("region") or "全球", "tags": tags,
             "source_name": c.get("source_name", ""), "source_url": c["url"], "recency": "", "raw_body": body}
 
+def _merge_discoveries(discs):
+    """逐句 discover_sources 的结果合并: sources 按 domain 去重, candidates 按 url 去重, region 取并集。"""
+    sources, seen_dom = [], set()
+    cands, seen_url = [], set()
+    regions = []
+    for d in discs:
+        for s in (d.get("sources") or []):
+            dom = s.get("domain")
+            if dom and dom not in seen_dom:
+                seen_dom.add(dom); sources.append(s)
+        for c in (d.get("candidates") or []):
+            url = c.get("url")
+            if url and url not in seen_url:
+                seen_url.add(url); cands.append(c)
+        rg = (d.get("region") or "").strip()
+        if rg and rg not in regions:
+            regions.append(rg)
+    return {"region": "/".join(regions), "sources": sources, "candidates": cands}
+
 def populate_sub(email, query_text):
-    """后台任务: AI 发现该地区信源 -> 各源内定向抓取 -> 闸门 + 正文 -> 入库(Tier1)。
+    """后台任务: 对需求里【每一句】各做信源发现, 跨句合并去重 -> 对合并候选定向抓取 -> 入库。
     无发现源时回退老路径(墨西哥 Google News)。返回新入库条数。"""
     try:
         _set_status(email, "populating")
-        disc = discover_sources(query_text)
+        sentences = [s for s in (query_text or "").split("\n") if s.strip()] or [query_text]
+        discs = []
+        for s in sentences:
+            try:
+                discs.append(discover_sources(s))
+            except Exception:
+                pass
+        disc = _merge_discoveries(discs)
         sources = disc.get("sources", [])
         cands = disc.get("candidates", [])
-        if sources and cands:                  # 主路径: AI 全网发现的信源(搜索命中即内容候选)
+        if sources and cands:                  # 主路径: AI 全网发现的信源
             proc, expanded = _process_disc, [s["name"] for s in sources]
-            note = f"发现 {len(sources)} 个「{disc.get('region') or '全球'}」信源"
-        else:                                  # 回退: 老的关键词脑暴 + 墨西哥 Google News
+            note = f"逐句发现 {len(sources)} 个「{disc.get('region') or '全球'}」信源"
+        else:                                  # 回退: 关键词脑暴 + 墨西哥 Google News
             queries, note = expand_keywords(query_text)
             if not queries:
                 queries = [query_text]

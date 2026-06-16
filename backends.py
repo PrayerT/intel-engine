@@ -147,39 +147,45 @@ def expand_keywords(seed):
     return qs, d.get("summary_zh", "")
 
 
-# ========== 关键词分析页: 一句话需求 -> 中文关键词情报网络(function calling) ==========
-_ANALYZE = ("你在帮中国跨境卖家做出海/外贸情报。用户用一句话描述想做的生意: {sentence}\n"
+# ========== 关键词分析页: 外贸需求 -> 中文关键词情报网络(自定圈数, function calling) ==========
+_ANALYZE = ("你在帮中国跨境卖家做出海/外贸情报。用户描述想做的生意: {sentence}\n"
     "把它解析成一张关键词情报网络, 全部用【中文】(平台名/税则号/认证缩写可保留原文):\n"
-    "- roots: 从这句话提取 2-4 个【有效主题词】—— 去掉'我/想/做/的'这类口语虚词, 只留真正的品类/地区/业务实体。\n"
-    "- 对每个 root 给三组扩展, 每词 2-8 字、具体、去重、能在该生意对应的真实市场的新闻或官方渠道检索到:\n"
-    "  refine = 该词在媒体/官方语境更常用或更具体的规范说法或细分(2-3个);\n"
-    "  relate = 强相关的外贸环节词, 如关税/海关/认证/物流/支付/平台规则(2-3个);\n"
-    "  hidden = 用户大概率【没想到但高度相关】的盲点词, 隐藏风险或关键环节(1-3个)。\n"
-    "【关键】严格围绕用户输入本身的【目标地区/市场】展开 —— 用户提到哪个地区/国家, 就只用那个地区的关税/认证/平台/渠道"
-    "(例:中东=GCC/Halal/SASO/迪拜转口,墨西哥=NOM/IMMEX/DOF,欧盟=CE/CBAM,美国=FDA/FCC 等);"
-    "用户没提地区时才按品类做地区中性的通用展开。绝不强行掺入用户没有提到的国家或地区。\n"
+    "- roots: 提取真正的【主题词】(品类/地区/业务实体), 去掉'我/想/做/的'这类口语虚词。\n"
+    "- 对每个 root, 由内到外分成【若干圈】rings —— 圈数你按该词的信息纵深【自行决定】: "
+    "简单的 1-2 圈, 复杂的 3 圈以上。每圈是一个该层关键词数组, 每词 2-8 字、具体、去重、"
+    "能在该生意对应真实市场的新闻或官方渠道检索到。由内到外语义从'核心细化/规范说法'逐步过渡到"
+    "'外围关联环节(关税/海关/认证/物流/支付/平台规则)'乃至'用户没想到但高相关的盲点'。\n"
+    "- blindspots: 上面 rings 里出现过的词中, 属于'用户大概率没想到但高度相关'的盲点词子集。\n"
+    "【关键】严格围绕用户输入的【目标地区/市场】展开 —— 用户提到哪个地区, 就只用那个地区的"
+    "关税/认证/平台/渠道(例:中东=GCC/Halal/SASO,墨西哥=NOM/IMMEX/DOF,欧盟=CE/CBAM,美国=FDA/FCC);"
+    "没提地区才按品类做地区中性展开。绝不掺入用户没提到的国家或地区。\n"
     "通过 build_keyword_network 函数返回结构化结果。")
 
 _ANALYZE_SCHEMA = {
     "type": "object",
     "properties": {
         "roots": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": "从句子提取的 2-4 个有效中文主题词(已去掉口语虚词)",
+            "type": "array", "items": {"type": "string"},
+            "description": "从需求提取的有效中文主题词(已去口语虚词)",
         },
         "groups": {
             "type": "array",
-            "description": "每个 root 对应一组扩展词",
+            "description": "每个 root 一组, 由内到外分若干圈",
             "items": {
                 "type": "object",
                 "properties": {
                     "root": {"type": "string", "description": "主题词, 须出现在 roots 中"},
-                    "refine": {"type": "array", "items": {"type": "string"}, "description": "2-3 个媒体/官方更常用或更具体的规范说法"},
-                    "relate": {"type": "array", "items": {"type": "string"}, "description": "2-3 个强相关的外贸环节词"},
-                    "hidden": {"type": "array", "items": {"type": "string"}, "description": "1-3 个用户没想到但高相关的盲点词"},
+                    "rings": {
+                        "type": "array",
+                        "description": "由内到外的若干圈, 圈数自行决定(简单1-2圈,复杂3+圈); 每圈是该层关键词数组",
+                        "items": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "blindspots": {
+                        "type": "array", "items": {"type": "string"},
+                        "description": "rings 中出现过的词里属于'没想到但高相关'的盲点词子集",
+                    },
                 },
-                "required": ["root", "refine", "relate", "hidden"],
+                "required": ["root", "rings", "blindspots"],
             },
         },
     },
@@ -196,11 +202,11 @@ def _clean_words(arr, n):
     return out[:n]
 
 def analyze_demand(sentence):
-    """把一句话外贸需求解析成关键词情报网络(function calling 强制结构): roots + 每个 root
-    的 refine/relate/hidden(全中文)。返回 {"roots":[...], "groups":[...]}; 失败返回空结构。"""
+    """把外贸需求解析成关键词情报网络(自定圈数): roots + 每个 root 的 rings(变长) + blindspots。
+    返回 {"roots":[...], "groups":[{"root","rings":[[...]],"blindspots":[...]}]}; 失败返回空结构。"""
     d = ask_tool(_ANALYZE.format(sentence=(sentence or "")[:200]),
-                 "build_keyword_network", "构建一句话外贸需求的关键词情报网络", _ANALYZE_SCHEMA) or {}
-    roots = _clean_words(d.get("roots"), 4)
+                 "build_keyword_network", "构建外贸需求的关键词情报网络(自定圈数)", _ANALYZE_SCHEMA) or {}
+    roots = _clean_words(d.get("roots"), 8)
     groups = []
     for g in (d.get("groups") or []):
         if not isinstance(g, dict):
@@ -208,12 +214,12 @@ def analyze_demand(sentence):
         root = (g.get("root") or "").strip()
         if not root:
             continue
-        groups.append({
-            "root": root,
-            "refine": _clean_words(g.get("refine"), 3),
-            "relate": _clean_words(g.get("relate"), 3),
-            "hidden": _clean_words(g.get("hidden"), 3),
-        })
+        rings = []
+        for r in (g.get("rings") or []):
+            cw = _clean_words(r, 6)
+            if cw:
+                rings.append(cw)
+        groups.append({"root": root, "rings": rings, "blindspots": _clean_words(g.get("blindspots"), 8)})
     return {"roots": roots, "groups": groups}
 
 

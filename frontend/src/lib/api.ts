@@ -36,12 +36,25 @@ export async function fetchDashboard(email: string): Promise<DashboardData> {
   return r.json()
 }
 
-/** 创建/更新订阅(form-urlencoded,CORS 简单请求,无需预检)。后端返回 HTML 重定向,此处忽略 body。 */
-export async function subscribe(email: string, keywords: string, region: string): Promise<void> {
-  const body = new URLSearchParams({ email, keywords, region })
+/** 创建/更新订阅:发送【完整句子列表】(换行拼接,form-urlencoded,CORS 简单请求)。后端返回 HTML 重定向,此处忽略 body。 */
+export async function subscribe(email: string, sentences: string[], region = ''): Promise<void> {
+  const body = new URLSearchParams({ email, sentences: sentences.join('\n'), region })
   await fetch(API_BASE + '/subscribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString(),
   })
+}
+
+export interface RequirementsData {
+  exists: boolean
+  sentences: string[]
+  status?: string
+}
+
+/** 拉取某邮箱订阅的句子列表(轻量,供定制页回填)。 */
+export async function fetchRequirements(email: string): Promise<RequirementsData> {
+  const r = await fetch(API_BASE + '/api/requirements?email=' + encodeURIComponent(email))
+  if (!r.ok) throw new Error('requirements http ' + r.status)
+  return r.json()
 }
