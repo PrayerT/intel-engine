@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { ArrowRight, FloppyDisk, ArrowCounterClockwise } from '@phosphor-icons/react'
@@ -407,6 +408,9 @@ export function CustomizePage() {
 
   const [focus, setFocus] = useState<string | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
+  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const [view, setView] = useState({ zoom: 1, tx: 0, ty: 0 })   // 画布缩放/平移(纯视觉,不影响零重叠坐标)
+  const panRef = useRef({ active: false, sx: 0, sy: 0, tx: 0, ty: 0 })
   const timers = useRef<number[]>([])
   const clearTimers = useCallback(() => { timers.current.forEach((t) => window.clearTimeout(t)); timers.current = [] }, [])
   useEffect(() => () => clearTimers(), [clearTimers])
@@ -493,6 +497,59 @@ export function CustomizePage() {
   const stageW = layout.width
   const stageH = layout.height
   const posById = useMemo(() => { const m = new Map<string, { x: number; y: number }>(); placed.forEach((p) => m.set(p.node.id, { x: p.x, y: p.y })); return m }, [placed])
+
+  /* ---- 画布缩放 / 平移(视觉变换,坐标系不变 → 零重叠不受影响)---- */
+  const fitView = useCallback(() => {
+    const vp = viewportRef.current
+    if (!vp || !vp.clientWidth || !vp.clientHeight) return
+    const z = Math.min(1, Math.max(0.12, Math.min(vp.clientWidth / stageW, vp.clientHeight / stageH) * 0.94))
+    setView({ zoom: z, tx: (vp.clientWidth - stageW * z) / 2, ty: (vp.clientHeight - stageH * z) / 2 })
+  }, [stageW, stageH])
+  const reset100 = useCallback(() => {
+    const vp = viewportRef.current
+    const vw = vp ? vp.clientWidth : 0
+    const vh = vp ? vp.clientHeight : 0
+    setView({ zoom: 1, tx: (vw - stageW) / 2, ty: (vh - stageH) / 2 })
+  }, [stageW, stageH])
+  const zoomAround = useCallback((factor: number, ax: number, ay: number) => {
+    setView((v) => {
+      const z = Math.min(2.5, Math.max(0.12, v.zoom * factor))
+      const k = z / v.zoom
+      return { zoom: z, tx: ax - k * (ax - v.tx), ty: ay - k * (ay - v.ty) }
+    })
+  }, [])
+  const zoomBtn = useCallback((factor: number) => {
+    const vp = viewportRef.current
+    zoomAround(factor, vp ? vp.clientWidth / 2 : 0, vp ? vp.clientHeight / 2 : 0)
+  }, [zoomAround])
+  // 新图(或增删句)后自动适应窗口
+  useEffect(() => { fitView() }, [fitView])
+  // 滚轮缩放(围绕光标;非 passive 以便 preventDefault)
+  useEffect(() => {
+    const vp = viewportRef.current
+    if (!vp) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const r = vp.getBoundingClientRect()
+      zoomAround(e.deltaY < 0 ? 1.12 : 0.89, e.clientX - r.left, e.clientY - r.top)
+    }
+    vp.addEventListener('wheel', onWheel, { passive: false })
+    return () => vp.removeEventListener('wheel', onWheel)
+  }, [zoomAround, graph])
+  const onPanDown = (e: ReactPointerEvent) => {
+    if ((e.target as HTMLElement).closest('button')) return   // 点节点/按钮不触发平移
+    panRef.current = { active: true, sx: e.clientX, sy: e.clientY, tx: view.tx, ty: view.ty }
+    ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+  }
+  const onPanMove = (e: ReactPointerEvent) => {
+    if (!panRef.current.active) return
+    const p = panRef.current
+    setView((v) => ({ ...v, tx: p.tx + (e.clientX - p.sx), ty: p.ty + (e.clientY - p.sy) }))
+  }
+  const onPanUp = (e: ReactPointerEvent) => {
+    panRef.current.active = false
+    ;(e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId)
+  }
   // 当前可见节点(逐圈 reveal 门控):旧节点恒显;新节点需 ring<=revealRing。边须两端皆可见才画。
   const visibleIds = useMemo(() => {
     const s = new Set<string>()
@@ -725,13 +782,22 @@ export function CustomizePage() {
                 </div>
               )}
 
-              {/* 网状图舞台 */}
+              {/* 网状图舞台(可缩放/平移视口 + 控制条) */}
               {graph && (
-                <div className="w-full overflow-auto" style={{ maxWidth: '100%', maxHeight: '82vh' }}>
+                <div className="relative w-full" style={{ height: '74vh', minHeight: 440 }}>
+                <div
+                  ref={viewportRef}
+                  className="absolute inset-0 overflow-hidden rounded-[14px]"
+                  style={{ touchAction: 'none', cursor: 'grab', border: '1px solid rgba(255,255,255,.06)' }}
+                  onPointerDown={onPanDown}
+                  onPointerMove={onPanMove}
+                  onPointerUp={onPanUp}
+                  onPointerLeave={onPanUp}
+                >
                 <div
                   ref={stageRef}
-                  className="relative mx-auto"
-                  style={{ width: stageW, height: stageH }}
+                  className="absolute left-0 top-0"
+                  style={{ width: stageW, height: stageH, transform: `translate(${view.tx}px, ${view.ty}px) scale(${view.zoom})`, transformOrigin: '0 0' }}
                   onMouseLeave={() => setFocus(null)}
                 >
                   {/* SVG 连线层:虚线 + 双箭头 marker,dash 疏密表关联度 */}
@@ -821,6 +887,18 @@ export function CustomizePage() {
                       {graph.mainRoot}
                     </div>
                   </div>
+                </div>
+                </div>
+                {/* 缩放/平移控制条 */}
+                <div
+                  className="absolute bottom-3 right-3 flex items-center gap-0.5 rounded-full px-1.5 py-1 select-none"
+                  style={{ background: 'rgba(10,14,22,.72)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(6px)' }}
+                >
+                  <button type="button" aria-label="缩小" onClick={() => zoomBtn(0.83)} className="flex h-8 w-8 items-center justify-center rounded-full text-[18px] leading-none cursor-pointer hover:bg-white/10" style={{ color: 'rgba(255,255,255,.85)' }}>−</button>
+                  <button type="button" onClick={reset100} title="重置 100%" className="min-w-[46px] rounded px-1 text-center font-mono text-[11px] cursor-pointer hover:bg-white/10" style={{ color: 'rgba(255,255,255,.6)' }}>{Math.round(view.zoom * 100)}%</button>
+                  <button type="button" aria-label="放大" onClick={() => zoomBtn(1.2)} className="flex h-8 w-8 items-center justify-center rounded-full text-[18px] leading-none cursor-pointer hover:bg-white/10" style={{ color: 'rgba(255,255,255,.85)' }}>＋</button>
+                  <span className="mx-1 h-4 w-px" style={{ background: 'rgba(255,255,255,.14)' }} />
+                  <button type="button" onClick={fitView} className="flex h-8 items-center rounded-full px-2.5 text-[12px] cursor-pointer hover:bg-white/10" style={{ color: 'rgba(255,255,255,.85)' }}>适应</button>
                 </div>
                 </div>
               )}
