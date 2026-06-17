@@ -135,22 +135,23 @@ def probe_source(s):
 
 
 def discover_sources(sentence, per_query=8):
-    """完整发现(快步 + 全部探活并剔除不可达),供后台 populate 用。
-    返回 {region, queries, sources:[存活], candidates:[文章]}。"""
+    """完整发现(快步 + 探活标记)。探活仅决定 alive/rss_url(供后续复爬),
+    不再作为文章去留的硬门槛: Tavily 已抓正文的命中全部保留, 避免"源真实存在但本机探活不可达"被误杀。
+    返回 {region, queries, sources:[全部, 带 alive/rss_url], candidates:[全部命中]}。"""
     c = discover_candidates(sentence, per_query)
     if not c["sources"]:
         return {"region": c["region"], "queries": c["queries"], "sources": [], "candidates": []}
     with ThreadPoolExecutor(max_workers=16) as ex:
         probed = list(ex.map(probe_source, c["sources"]))
-    alive = [p for p in probed if p["alive"]]
-    alive.sort(key=lambda s: TIER_RANK.get(s["tier"], 1), reverse=True)
-    tier_by_dom = {s["domain"]: s["tier"] for s in alive}
-    name_by_dom = {s["domain"]: s["name"] for s in alive}
+    probed.sort(key=lambda s: (s["alive"], TIER_RANK.get(s["tier"], 1)), reverse=True)
+    tier_by_dom = {s["domain"]: s["tier"] for s in probed}
+    name_by_dom = {s["domain"]: s["name"] for s in probed}
     region = c["region"]
     candidates = [{"url": h["url"], "title": h["title"], "body": h["content"],
-                   "tier": tier_by_dom[h["domain"]], "source_name": name_by_dom[h["domain"]], "region": region}
-                  for h in c["hits"] if h["domain"] in tier_by_dom]
-    return {"region": region, "queries": c["queries"], "sources": alive, "candidates": candidates}
+                   "tier": tier_by_dom.get(h["domain"], "self"),
+                   "source_name": name_by_dom.get(h["domain"], h["domain"]), "region": region}
+                  for h in c["hits"]]
+    return {"region": region, "queries": c["queries"], "sources": probed, "candidates": candidates}
 
 
 def crawl_discovered(sources, query, region, per_source=4, max_total=40):
