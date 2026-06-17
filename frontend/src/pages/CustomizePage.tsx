@@ -13,7 +13,7 @@ import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 import { Header } from '../components/Header'
 import { fetchRequirements, subscribe } from '../lib/api'
 import {
-  mergeAnalyses, buildGraph, layoutGraph, dashFor,
+  mergeAnalyses, buildGraph, layoutGraph, dashFor, marketsOf, marketColor,
   type AIData, type AIGroup, type Graph, type GraphNode, type PlacedNode,
 } from '../lib/radar'
 
@@ -384,18 +384,23 @@ function ShredField({ shards, phase }: { shards: Shard[]; phase: Phase }) {
 }
 
 /** 单个网状图节点(绝对定位,圈坐标)。fontSize + ring color + instant 支持。 */
-function NodeChip({ node, x, y, originX, originY, fontSize, dimmed, active, delay, reduced, instant, onEnter, onLeave }: {
+function NodeChip({ node, x, y, originX, originY, fontSize, dimmed, active, delay, reduced, instant, tint, onEnter, onLeave }: {
   node: GraphNode; x: number; y: number; originX: number; originY: number; fontSize: number
   dimmed: boolean; active: boolean; delay: number; reduced: boolean | null; instant: boolean
-  onEnter: () => void; onLeave: () => void
+  tint?: string; onEnter: () => void; onLeave: () => void
 }) {
   const isRoot = node.kind === 'root'
   const isBlind = node.kind === 'blind'
-  const palette: CSSProperties = isRoot
+  const basePalette: CSSProperties = isRoot
     ? { color: '#06120F', background: 'var(--color-brandd)', border: '1px solid var(--color-brandd)', fontWeight: 600 }
     : isBlind
       ? { color: 'var(--color-amber)', background: 'rgba(180,121,31,.10)', border: '1px solid rgba(180,121,31,.45)', fontWeight: 500 }
       : { color: 'rgba(255,255,255,.92)', background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.16)', fontWeight: 500 }
+  const palette: CSSProperties = tint
+    ? (isRoot
+        ? { color: '#06120F', background: tint, border: `1px solid ${tint}`, fontWeight: 600 }
+        : { color: '#fff', background: 'rgba(255,255,255,.06)', border: `1px solid ${tint}`, fontWeight: 500 })
+    : basePalette
   const launchX = isRoot ? 0 : originX - x
   const launchY = isRoot ? 0 : originY - y
   return (
@@ -409,7 +414,7 @@ function NodeChip({ node, x, y, originX, originY, fontSize, dimmed, active, dela
         boxShadow: active ? (isRoot ? '0 0 0 4px rgba(79,179,158,.20)' : isBlind ? '0 0 0 4px rgba(180,121,31,.18)' : '0 0 0 4px rgba(255,255,255,.10)') : '0 0 0 0 transparent' }}
       transition={reduced || instant ? { duration: 0 } : { duration: 0.6, ease: [0.16, 1, 0.3, 1], delay, opacity: { duration: 0.4, delay } }}
     >
-      {isBlind && <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: 'var(--color-amber)' }} aria-hidden />}
+      {isBlind && <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: tint || 'var(--color-amber)' }} aria-hidden />}
       {node.label}
     </motion.button>
   )
@@ -473,6 +478,8 @@ export function CustomizePage() {
     if (!datas.length) return null
     return buildGraph(mergeAnalyses(datas))
   }, [sentences, cacheVer])
+
+  const markets = useMemo(() => (graph ? marketsOf(graph) : []), [graph])
 
   /* 新增一句需求 */
   const addSentence = useCallback((raw: string) => {
@@ -810,9 +817,12 @@ export function CustomizePage() {
                     style={{ background: 'var(--color-brand)', color: '#fff' }}>＋</button>
                 </form>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10.5px]" style={{ color: 'rgba(255,255,255,.5)' }}>
-                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--color-brandd)' }} /> 根词</span>
+                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--color-brandd)' }} /> 产品根</span>
                   <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: 'rgba(255,255,255,.5)' }} /> 扩展</span>
                   <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--color-amber)' }} /> 盲点</span>
+                  {markets.map((m) => (
+                    <span key={m} className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: marketColor(m, markets) }} /> {m}</span>
+                  ))}
                 </div>
                 <div className="flex flex-col gap-2 pt-0.5">
                   <button type="button" onClick={save} disabled={busy || !sentences.length}
@@ -919,10 +929,11 @@ export function CustomizePage() {
                     const dimmed = !!neighborIds && !neighborIds.has(p.node.id)
                     const active = focus === p.node.id
                     const delay = p.node.kind === 'root' ? 0.05 + p.node.rootIndex * 0.06 : 0.2
+                    const tint = p.node.groupKind === 'region' && p.node.market ? marketColor(p.node.market, markets) : undefined
                     return (
                       <NodeChip key={p.node.id} node={p.node} x={p.x} y={p.y} originX={p.originX} originY={p.originY}
                         fontSize={p.fontSize} dimmed={dimmed} active={active} delay={delay} reduced={reduced}
-                        instant={!isNew} onEnter={() => setFocus(p.node.id)} onLeave={() => setFocus(null)} />
+                        tint={tint} instant={!isNew} onEnter={() => setFocus(p.node.id)} onLeave={() => setFocus(null)} />
                     )
                   })}
 
