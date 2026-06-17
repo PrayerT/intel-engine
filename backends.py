@@ -253,37 +253,39 @@ def analyze_demand(sentence, region=""):
 
 _RESOLVE = ("用户在做跨境外贸, 给的需求句: {sentence}\n"
     "该用户其他需求已涉及的目标市场: {markets}\n"
-    "判断这条需求【是否已明确目标国家/地区】:\n"
-    "- 句子里已点明地区(如'卖到美国/做墨西哥市场') → has_region=true, region=该地区(中文)。\n"
+    "判断这条需求【是否已明确目标国家/地区】(可能一个,也可能多个):\n"
+    "- 句子里已点明地区(如'卖到美国/做墨西哥市场/卖到意大利和美国') → has_region=true, "
+    "regions=句中明确出现的【全部】目标地区(中文数组,一个或多个)。\n"
     "- 没点明 → has_region=false, 给 2-4 个该品类最可能的候选目标市场(中文, suggestions)。\n"
-    "region/suggestions 用中文国家或地区名; country_codes 给 region 的 ISO3166 两字母码(小写)。\n"
+    "regions/suggestions 用中文国家或地区名; country_codes 给 regions 的 ISO3166 两字母码(小写)。\n"
     "通过 resolve_region 函数返回。")
 
 _RESOLVE_SCHEMA = {
     "type": "object",
     "properties": {
         "has_region": {"type": "boolean", "description": "句中是否已明确目标地区"},
-        "region": {"type": "string", "description": "已明确时的目标地区(中文),否则留空"},
+        "regions": {"type": "array", "items": {"type": "string"},
+                    "description": "已明确时句中出现的全部目标地区(中文,可多个);否则留空"},
         "suggestions": {"type": "array", "items": {"type": "string"},
                         "description": "未明确时该品类的候选目标市场(中文)"},
         "country_codes": {"type": "array", "items": {"type": "string"},
-                          "description": "region 的 ISO3166 两字母码(小写)"},
+                          "description": "regions 的 ISO3166 两字母码(小写)"},
     },
     "required": ["has_region"],
 }
 
 def resolve_region(sentence, known_markets=None):
-    """判断需求句目标地区: explicit(已明确)或 needs_completion(缺失,给候选)。
+    """判断需求句目标地区: explicit(已明确,可多个 regions)或 needs_completion(缺失,给候选)。
     已知市场置顶进候选;不自动套用。"""
     mk = [m.strip() for m in (known_markets or []) if isinstance(m, str) and m.strip()]
     prompt = _RESOLVE.format(sentence=(sentence or "")[:200], markets=("、".join(mk) or "无"))
     d = ask_tool(prompt, "resolve_region", "判断需求句目标地区或给候选", _RESOLVE_SCHEMA) or {}
-    region = (d.get("region") or "").strip()
-    if d.get("has_region") and region:
-        return {"region": region, "source": "explicit",
+    regions = _clean_words(d.get("regions"), 6)
+    if d.get("has_region") and regions:
+        return {"regions": regions, "region": regions[0], "source": "explicit",
                 "suggestions": [], "country_codes": _clean_codes(d.get("country_codes"))}
     suggestions = _clean_words(mk + _clean_words(d.get("suggestions"), 6), 6)
-    return {"region": "", "source": "needs_completion",
+    return {"regions": [], "region": "", "source": "needs_completion",
             "suggestions": suggestions, "country_codes": []}
 
 

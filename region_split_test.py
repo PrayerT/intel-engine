@@ -56,18 +56,28 @@ def test_analyze_demand_empty_region_ok(monkeypatch):
 
 def test_resolve_region_explicit(monkeypatch):
     monkeypatch.setattr(backends, "ask_tool",
-                        lambda *a, **k: {"has_region": True, "region": "美国", "country_codes": ["US"]})
+                        lambda *a, **k: {"has_region": True, "regions": ["美国"], "country_codes": ["US"]})
     out = backends.resolve_region("把手冲咖啡器具卖到美国", [])
     assert out["source"] == "explicit"
-    assert out["region"] == "美国"
+    assert out["regions"] == ["美国"]
+    assert out["region"] == "美国"            # 兼容字段=首个
     assert out["country_codes"] == ["us"]
     assert out["suggestions"] == []
+
+def test_resolve_region_explicit_multi(monkeypatch):
+    monkeypatch.setattr(backends, "ask_tool",
+                        lambda *a, **k: {"has_region": True, "regions": ["意大利", "美国", "意大利"]})
+    out = backends.resolve_region("把手工皮具卖到意大利和美国", [])
+    assert out["source"] == "explicit"
+    assert out["regions"] == ["意大利", "美国"]   # 多地区, 去重保序
+    assert out["region"] == "意大利"
 
 def test_resolve_region_needs_completion(monkeypatch):
     monkeypatch.setattr(backends, "ask_tool",
                         lambda *a, **k: {"has_region": False, "suggestions": ["美国", "欧盟"]})
     out = backends.resolve_region("我想做手冲咖啡器具", ["墨西哥"])
     assert out["source"] == "needs_completion"
+    assert out["regions"] == []
     assert out["region"] == ""
     assert out["suggestions"][0] == "墨西哥"     # 已知市场置顶
     assert "美国" in out["suggestions"]
