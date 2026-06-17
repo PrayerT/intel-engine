@@ -1,5 +1,28 @@
 # region_split_test.py
 import backends
+import web, sqlite3, json
+
+def test_save_sub_regions_list(monkeypatch, tmp_path):
+    monkeypatch.setattr(web, "DB", str(tmp_path / "radar.db"))
+    monkeypatch.setattr(web, "SUBS_DB", str(tmp_path / "subs.db"))
+    monkeypatch.setattr(web, "embed", lambda *a, **k: [0.0])
+    web._ensure_schema()
+    web.save_sub("u@x.com", ["美国", "墨西哥"], ["我想把手冲咖啡器具出口到美国"])
+    c = sqlite3.connect(str(tmp_path / "subs.db"))
+    row = c.execute("SELECT regions FROM subs WHERE user_addr='u@x.com'").fetchone()
+    c.close()
+    assert json.loads(row[0]) == ["美国", "墨西哥"]
+
+def test_save_sub_regions_str_backcompat(monkeypatch, tmp_path):
+    monkeypatch.setattr(web, "DB", str(tmp_path / "radar.db"))
+    monkeypatch.setattr(web, "SUBS_DB", str(tmp_path / "subs.db"))
+    monkeypatch.setattr(web, "embed", lambda *a, **k: [0.0])
+    web._ensure_schema()
+    web.save_sub("u2@x.com", "美国", ["x"])      # 旧式传字符串仍可用
+    c = sqlite3.connect(str(tmp_path / "subs.db"))
+    row = c.execute("SELECT regions FROM subs WHERE user_addr='u2@x.com'").fetchone()
+    c.close()
+    assert json.loads(row[0]) == ["美国"]
 
 def test_analyze_demand_kind_and_country_codes(monkeypatch):
     canned = {

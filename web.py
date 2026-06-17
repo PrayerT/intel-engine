@@ -124,15 +124,18 @@ def get_tier(email):
     except Exception:
         return "free"
 
-def save_sub(email, region, sentences):
-    """sentences: list[str](去空白去重,无上限)。query_text=换行拼接(派生),供 embed/topic/抓取。"""
+def save_sub(email, regions, sentences):
+    """regions: list[str] 或 str(向后兼容)。sentences: list[str]。"""
     sentences = _clean_sentences(sentences)
+    if isinstance(regions, str):
+        regions = [regions]
+    regions = [r.strip() for r in (regions or []) if isinstance(r, str) and r.strip()]
     query_text = "\n".join(sentences); emb = embed(query_text)
     sid = hashlib.md5(f"email:{email}".encode()).hexdigest()[:12]
     c = sdb()
     c.execute("CREATE TABLE IF NOT EXISTS subs(sub_id TEXT PRIMARY KEY, channel TEXT, user_addr TEXT, regions TEXT, keywords TEXT, query_text TEXT, emb TEXT, status TEXT, expanded TEXT, expand_note TEXT, last_crawl REAL, sentences TEXT, UNIQUE(channel,user_addr))")
     c.execute("INSERT OR REPLACE INTO subs(sub_id,channel,user_addr,regions,keywords,query_text,emb,status,expanded,expand_note,last_crawl,sentences) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-              (sid, "email", email, json.dumps([region], ensure_ascii=False), json.dumps(query_text.split(), ensure_ascii=False), query_text, json.dumps(emb), "pending", "", "", None, json.dumps(sentences, ensure_ascii=False)))
+              (sid, "email", email, json.dumps(regions, ensure_ascii=False), json.dumps(query_text.split(), ensure_ascii=False), query_text, json.dumps(emb), "pending", "", "", None, json.dumps(sentences, ensure_ascii=False)))
     c.commit(); c.close()
 
 def match(sub_emb, regions, topk=24):
@@ -718,12 +721,13 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/subscribe":
             ln = int(self.headers.get("Content-Length", 0)); d = urllib.parse.parse_qs(self.rfile.read(ln).decode("utf-8"))
-            email = d.get("email", [""])[0].strip(); region = d.get("region", [""])[0].strip()
+            email = d.get("email", [""])[0].strip()
+            regions = [x.strip() for x in d.get("region", [""])[0].replace("\n", ",").split(",") if x.strip()]
             sentences = _parse_sentences(d)
             if not (email and "@" in email and sentences):
                 self._send(400, page("出错", "<section class=hero><h1>邮箱或需求无效</h1><a href=/ style='color:var(--accent)'>返回</a></section>")); return
             try:
-                save_sub(email, region, sentences)
+                save_sub(email, regions, sentences)
                 query_text = "\n".join(sentences)
                 threading.Thread(target=populate_sub, args=(email, query_text), daemon=True).start()
             except Exception as e:
