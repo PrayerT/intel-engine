@@ -48,3 +48,12 @@ def test_resolve_region_needs_completion(monkeypatch):
     assert out["region"] == ""
     assert out["suggestions"][0] == "墨西哥"     # 已知市场置顶
     assert "美国" in out["suggestions"]
+
+def test_rewrite_with_region(monkeypatch):
+    monkeypatch.setattr(backends, "ask_tool",
+                        lambda *a, **k: {"sentence": "我想把手冲咖啡器具出口到美国"})
+    assert backends.rewrite_with_region("我想做手冲咖啡器具", "美国") == "我想把手冲咖啡器具出口到美国"
+
+def test_rewrite_with_region_no_region_returns_original(monkeypatch):
+    monkeypatch.setattr(backends, "ask_tool", lambda *a, **k: {})
+    assert backends.rewrite_with_region("我想做手冲咖啡器具", "") == "我想做手冲咖啡器具"

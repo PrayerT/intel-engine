@@ -286,6 +286,22 @@ def resolve_region(sentence, known_markets=None):
             "suggestions": suggestions, "country_codes": []}
 
 
+_REWRITE = ("把下面的跨境外贸需求句改写成一句自然、完整的中文, 明确写出目标市场【{region}】, "
+    "保留原意, 不加多余信息, 只输出改写后的句子。\n原句: {sentence}")
+
+def rewrite_with_region(sentence, region):
+    """把目标地区自然融入需求句; region 为空原样返回; LLM 失败机械兜底。"""
+    s = (sentence or "").strip(); rg = (region or "").strip()
+    if not s or not rg:
+        return s
+    d = ask_tool(_REWRITE.format(sentence=s[:200], region=rg),
+                 "rewrite_sentence", "把目标市场写进需求句",
+                 {"type": "object", "properties": {"sentence": {"type": "string"}},
+                  "required": ["sentence"]}) or {}
+    out = (d.get("sentence") or "").strip()
+    return out or f"{s}(目标市场:{rg})"
+
+
 # ========== 信源发现: 规划地区查询 + 对发现的域名分层 ==========
 _PLAN_SOURCES = ("用户想做这门跨境生意: {sentence}\n"
     "你要为它规划【如何找到该生意目标市场的权威信息源】。\n"
