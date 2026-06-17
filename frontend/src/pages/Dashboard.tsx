@@ -95,9 +95,23 @@ export function Dashboard() {
             <Heartbeat data={data.heartbeat} />
             <div className="grid grid-cols-1 lg:grid-cols-[1fr_308px] gap-7 pb-16">
               <main>
-                {tier === 'paid'
-                  ? <PaidBody intel={data.intel} correlation={data.correlation} timeline={data.timeline} />
-                  : <FreeBody intel={data.intel} />}
+                {data.intel && data.intel.length > 0 ? (
+                  tier === 'paid'
+                    ? <PaidBody intel={data.intel} correlation={data.correlation} timeline={data.timeline} />
+                    : <FreeBody intel={data.intel} />
+                ) : (
+                  <div className="rounded-[12px] border border-line bg-surface p-8 text-center" style={{ marginTop: '2vh' }}>
+                    <div className="font-mono text-[12px] text-muted mb-2"><span className="text-brand">●</span> 暂无情报</div>
+                    <h3 className="font-disp text-[18px] font-semibold text-ink mb-2">本次未发现可用情报</h3>
+                    <p className="text-[13.5px] text-muted mb-5 max-w-[420px] mx-auto leading-relaxed">
+                      {data.expandNote || '系统未能为该需求发现可用信源。可尝试调整需求描述(更明确的产品 + 地区),系统会重新发现信源并抓取。'}
+                    </p>
+                    <a href={'/customize?email=' + encodeURIComponent(data.email || email)}
+                       className="inline-block bg-brand text-white font-semibold rounded-full px-6 py-2.5 cursor-pointer active:translate-y-px">
+                      调整我的需求 →
+                    </a>
+                  </div>
+                )}
               </main>
               <div className="space-y-7">
                 <div className="bg-surface border border-line rounded-[12px] p-4 sticky top-[74px]">

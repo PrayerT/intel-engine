@@ -36,10 +36,12 @@ def _set_status(email, status, expanded=None, note=None):
     c = sqlite3.connect(SUBS, timeout=15)
     try:
         if expanded is not None:
-            c.execute("UPDATE subs SET status=?, expanded=?, expand_note=?, last_crawl=? WHERE channel='email' AND user_addr=?",
-                      (status, json.dumps(expanded, ensure_ascii=False), note or "", time.time(), email))
+            cur = c.execute("UPDATE subs SET status=?, expanded=?, expand_note=?, last_crawl=? WHERE channel='email' AND user_addr=?",
+                            (status, json.dumps(expanded, ensure_ascii=False), note or "", time.time(), email))
         else:
-            c.execute("UPDATE subs SET status=? WHERE channel='email' AND user_addr=?", (status, email))
+            cur = c.execute("UPDATE subs SET status=? WHERE channel='email' AND user_addr=?", (status, email))
+        if cur.rowcount == 0:
+            print(f"[_set_status] WARN 无匹配订阅: email={email} status={status}(订阅行缺失,状态未更新)")
         c.commit()
     finally:
         c.close()
@@ -132,7 +134,8 @@ def populate_sub(email, query_text):
         cands = disc.get("candidates", [])
         if sources and cands:                  # 主路径: AI 全网发现的信源
             proc, expanded = _process_disc, [s["name"] for s in sources]
-            note = f"逐句发现 {len(sources)} 个「{disc.get('region') or '全球'}」信源"
+            alive_n = sum(1 for s in sources if s.get("alive"))
+            note = f"逐句发现 {len(sources)} 个「{disc.get('region') or '全球'}」信源(可复爬 {alive_n})"
         else:                                  # 信源发现为空
             fb_region = disc.get("region") or ""
             if "墨西哥" in fb_region:            # gnews(gl=MX,西语)+DOF 是墨西哥专用老管线, 仅地区确为墨西哥时启用
@@ -150,6 +153,8 @@ def populate_sub(email, query_text):
         store = Store(RADAR, subs_path=SUBS)
         added = ingest_items(store, raws)
         _record_sub_items(email, raws)
+        if not raws:
+            note = (note + " · 本批未通过外贸筛选或正文抓取失败,暂无入库情报") if note else "暂未发现可用信源,系统将定期重试"
         _set_status(email, "ready", expanded=expanded, note=note)
         print(f"[populate_sub] {email}: {note}, 候选 {len(cands)}, 有效 {len(raws)}, 入库 {added}")
         return added
