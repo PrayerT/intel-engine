@@ -897,18 +897,20 @@ export function CustomizePage() {
                     )
                   })}
 
-                  {/* 中心锚点(柔光) */}
-                  <div
-                    className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center"
-                    aria-hidden
-                  >
-                    <div className="font-mono text-[10px] tracking-[0.3em]" style={{ color: 'rgba(255,255,255,.26)' }}>
-                      RADAR
+                  {/* 中心锚点(柔光):仅多根时显示——单根时圆心已有根节点 chip,装饰块会与之重影,故隐藏 */}
+                  {graph && graph.roots.length > 1 && (
+                    <div
+                      className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center"
+                      aria-hidden
+                    >
+                      <div className="font-mono text-[10px] tracking-[0.3em]" style={{ color: 'rgba(255,255,255,.26)' }}>
+                        RADAR
+                      </div>
+                      <div className="font-disp text-[15px]" style={{ color: 'rgba(255,255,255,.48)' }}>
+                        {graph.roots.length} 个方向
+                      </div>
                     </div>
-                    <div className="font-disp text-[15px]" style={{ color: 'rgba(255,255,255,.48)' }}>
-                      {graph?.mainRoot}
-                    </div>
-                  </div>
+                  )}
                 </div>
                 </div>
                 {/* 缩放/平移控制条 */}
