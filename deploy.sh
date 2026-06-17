@@ -8,7 +8,12 @@ cd "$(dirname "$0")"
 echo "[1/3] 拉取最新代码..."
 git pull --ff-only origin main
 
-echo "[2/3] 重启 web 服务(systemd: intel-web)..."
+echo "[2/3] 同步 systemd 单元并重启 web 服务(intel-web)..."
+if [ -f intel-web.service ] && ! cmp -s intel-web.service /etc/systemd/system/intel-web.service; then
+  cp intel-web.service /etc/systemd/system/intel-web.service
+  systemctl daemon-reload
+  echo "  单元文件已更新, daemon-reload 完成"
+fi
 systemctl restart intel-web
 sleep 2
 

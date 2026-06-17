@@ -1,0 +1,14 @@
+[Unit]
+Description=Intel Radar Web
+After=network-online.target
+
+[Service]
+WorkingDirectory=/root/intel-engine
+# -u: 关闭 stdout/stderr 块缓冲, 否则 print 卡在缓冲区不实时落到 journald(抓取日志会"消失")
+ExecStart=/usr/bin/python3 -u /root/intel-engine/web.py 80
+Restart=always
+RestartSec=10
+SyslogIdentifier=intel-web
+
+[Install]
+WantedBy=multi-user.target
