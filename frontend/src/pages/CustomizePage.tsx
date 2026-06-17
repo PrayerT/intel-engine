@@ -578,9 +578,9 @@ export function CustomizePage() {
   const save = useCallback(async () => {
     if (!email || !sentences.length || busy) return
     setBusy(true)
-    try { await subscribe(email, sentences) } catch { /* 失败也进 dashboard */ }
+    try { await subscribe(email, sentences, markets) } catch { /* 失败也进 dashboard */ }
     nav('/dashboard?email=' + encodeURIComponent(email))
-  }, [email, sentences, busy, nav])
+  }, [email, sentences, busy, nav, markets])
 
   /* 碎纸阶段拆分 token */
   const tokens = useMemo(() => (adding ? segment(adding) : []), [adding])
