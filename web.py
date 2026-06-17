@@ -698,6 +698,23 @@ class H(BaseHTTPRequestHandler):
             q = qs.get("q", [""])[0].strip()
             region = qs.get("region", [""])[0].strip()
             self._send(200, json.dumps({"sentence": rewrite_with_region(q, region)}, ensure_ascii=False), "application/json")
+        elif u.path == "/api/sse_probe":
+            # 流式可行性探针:每秒推一帧,带 X-Accel-Buffering:no 关 Tengine 缓冲。验证后删。
+            import time as _t
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            for i in range(4):
+                try:
+                    self.wfile.write(f"event: tick\ndata: {{\"i\":{i},\"t\":{_t.time():.3f}}}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                except Exception:
+                    break
+                _t.sleep(1)
+            return
         elif u.path == "/api/discover":
             q = qs.get("q", [""])[0].strip()
             if not q:
