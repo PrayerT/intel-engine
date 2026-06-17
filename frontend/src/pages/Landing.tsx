@@ -111,6 +111,11 @@ function FlowStep({ idx }: { idx: number }) {
 
 export function Landing() {
   const nav = useNavigate()
+  // 登录前置:已登录(本地有邮箱)直接进分析页,未登录先去登录
+  const enter = () => {
+    const saved = typeof window !== 'undefined' ? window.localStorage.getItem('intelEmail') : ''
+    nav(saved ? '/customize?email=' + encodeURIComponent(saved) : '/login')
+  }
 
   return (
     <>
@@ -134,7 +139,7 @@ export function Landing() {
               </p>
               <div className="rise flex flex-wrap gap-3" style={{ animationDelay: '240ms' }}>
                 <button
-                  onClick={() => nav('/customize')}
+                  onClick={enter}
                   className="inline-flex items-center gap-1.5 bg-brand text-white font-medium px-6 py-3.5 rounded-full transition-colors hover:bg-brandh cursor-pointer"
                 >
                   定制我的情报雷达 <ArrowRight size={16} weight="bold" />
@@ -167,7 +172,7 @@ export function Landing() {
               从一句话需求开始,AI 当场把它拆解、扩展,织成你的专属关键词网络。
             </p>
             <button
-              onClick={() => nav('/customize')}
+              onClick={enter}
               className="inline-flex items-center justify-center gap-2 bg-brand text-white font-medium text-[17px] px-9 py-4 rounded-full transition-colors hover:bg-brandh cursor-pointer mx-auto"
             >
               开始定制 <ArrowRight size={18} weight="bold" />

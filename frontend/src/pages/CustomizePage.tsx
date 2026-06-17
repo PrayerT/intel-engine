@@ -706,6 +706,8 @@ export function CustomizePage() {
   const radius = Math.max(120, stageW / 2 - 28)
 
   /* ---------------------------------------------------------------- 渲染 */
+  // 登录前置:未登录不渲染分析页(useEffect 已重定向到 /login),避免闪一帧
+  if (!email) return null
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-night" style={{ color: '#fff' }}>
       <Header />

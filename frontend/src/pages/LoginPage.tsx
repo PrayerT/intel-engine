@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { useSearchParams, useNavigate, Link } from 'react-router-dom'
+import { useSearchParams, useNavigate } from 'react-router-dom'
 import { Header } from '../components/Header'
 
 export function LoginPage() {
@@ -50,9 +50,6 @@ export function LoginPage() {
           </button>
         </form>
         <p className="text-[11.5px] text-faint mt-3">仅用于推送你订阅的情报 · 不发垃圾邮件 · 随时可退订</p>
-        <div className="border-t border-line mt-6 pt-4 text-[12.5px]">
-          <Link to="/customize" className="text-brand">还没订阅?去描述你的需求并生成情报 →</Link>
-        </div>
       </div>
     </>
   )
