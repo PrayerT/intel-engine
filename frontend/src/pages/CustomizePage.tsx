@@ -730,6 +730,8 @@ export function CustomizePage() {
   // 增删句(图尺寸变化)且视口已挂载时重适应
   // 画布尺寸变(增删句 / 流式生长)→ 带过渡地重适应,使缩放随雷达生长平滑变化
   useEffect(() => { fitViewRef.current(true) }, [stageW, stageH])
+  // 流式/回填完成(进入 web)→ 强制重适应一次,纠正多区流式期间可能残留的异常缩放,保证终态必为"完全显示"
+  useEffect(() => { if (phase === 'web') fitViewRef.current(true) }, [phase])
   const onPanDown = (e: ReactPointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) return   // 点节点/按钮不触发平移
     setSmooth(false)                                          // 平移即时跟手,不要过渡
