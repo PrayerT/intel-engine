@@ -213,7 +213,7 @@ async function fetchAnalyze(sentence: string, region = ''): Promise<AIData> {
 }
 
 interface ResolveResult {
-  region: string
+  regions: string[]            // 句中已明确的全部地区(可多个);needs_completion 时为空
   source: 'explicit' | 'needs_completion'
   suggestions: string[]
   countryCodes: string[]
@@ -223,8 +223,9 @@ async function fetchResolveRegion(sentence: string, markets: string[]): Promise<
   const r = await fetch(API_BASE + '/api/resolve_region?q=' + encodeURIComponent(sentence) + '&markets=' + encodeURIComponent(markets.join(',')))
   if (!r.ok) throw new Error('resolve http ' + r.status)
   const d = await r.json()
+  const regions = Array.isArray(d.regions) ? d.regions : (d.region ? [d.region] : [])
   return {
-    region: d.region || '',
+    regions,
     source: d.source === 'explicit' ? 'explicit' : 'needs_completion',
     suggestions: Array.isArray(d.suggestions) ? d.suggestions : [],
     countryCodes: Array.isArray(d.country_codes) ? d.country_codes : [],
@@ -419,29 +420,49 @@ function NodeChip({ node, x, y, originX, originY, fontSize, dimmed, active, dela
   )
 }
 
-function RegionPicker({ sentence, suggestions, onPick, onCancel }: {
-  sentence: string; suggestions: string[]; onPick: (region: string) => void; onCancel: () => void
+function RegionPicker({ sentence, suggestions, onConfirm, onCancel }: {
+  sentence: string; suggestions: string[]; onConfirm: (regions: string[]) => void; onCancel: () => void
 }) {
+  const [picked, setPicked] = useState<string[]>([])
   const [val, setVal] = useState('')
+  const toggle = (s: string) => setPicked((p) => (p.includes(s) ? p.filter((x) => x !== s) : [...p, s]))
+  const addCustom = () => {
+    const t = val.trim()
+    if (t && !picked.includes(t)) setPicked((p) => [...p, t])
+    setVal('')
+  }
+  const options = [...new Set([...suggestions, ...picked])]   // 候选 ∪ 已自定义,统一可切换
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(6,10,16,.72)', backdropFilter: 'blur(4px)' }}>
       <div className="w-full max-w-[440px] rounded-2xl p-6" style={{ background: '#0E1420', border: '1px solid rgba(255,255,255,.14)' }}>
         <div className="mb-1 font-mono text-[11px] tracking-[0.16em] text-brandd">● 这条需求没说目标市场</div>
-        <div className="mb-4 text-[14px]" style={{ color: 'rgba(255,255,255,.6)' }}>「{sentence}」要卖到哪儿?选一个或自己填。</div>
+        <div className="mb-4 text-[14px]" style={{ color: 'rgba(255,255,255,.6)' }}>「{sentence}」要卖到哪些市场?<span className="text-brandd">可多选</span>。</div>
         <div className="mb-3 flex flex-wrap gap-2">
-          {suggestions.map((s) => (
-            <button key={s} type="button" onClick={() => onPick(s)} className="cursor-pointer rounded-full px-3.5 py-2 text-[13px]"
-              style={{ background: 'rgba(79,179,158,.14)', border: '1px solid rgba(79,179,158,.5)', color: '#fff' }}>{s}</button>
-          ))}
+          {options.map((s) => {
+            const on = picked.includes(s)
+            return (
+              <button key={s} type="button" onClick={() => toggle(s)} className="cursor-pointer rounded-full px-3.5 py-2 text-[13px]"
+                style={{ background: on ? 'var(--color-brand)' : 'rgba(79,179,158,.14)', border: `1px solid ${on ? 'var(--color-brand)' : 'rgba(79,179,158,.5)'}`, color: '#fff' }}>
+                {on ? '✓ ' : ''}{s}
+              </button>
+            )
+          })}
         </div>
-        <form onSubmit={(e) => { e.preventDefault(); if (val.trim()) onPick(val.trim()) }} className="flex items-center gap-2">
-          <input value={val} onChange={(e) => setVal(e.target.value)} placeholder="自定义目标国家/地区…"
+        <form onSubmit={(e) => { e.preventDefault(); addCustom() }} className="mb-4 flex items-center gap-2">
+          <input value={val} onChange={(e) => setVal(e.target.value)} placeholder="自定义并添加目标国家/地区…"
             className="min-w-0 flex-1 rounded-full px-4 py-2.5 text-[14px] outline-none"
             style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.16)', color: '#fff' }} />
           <button type="submit" disabled={!val.trim()} className="shrink-0 rounded-full px-4 py-2.5 text-[14px] font-medium disabled:opacity-40"
-            style={{ background: 'var(--color-brand)', color: '#fff' }}>确定</button>
+            style={{ background: 'rgba(255,255,255,.1)', color: '#fff' }}>添加</button>
         </form>
-        <button type="button" onClick={onCancel} className="mt-3 text-[12px] cursor-pointer" style={{ color: 'rgba(255,255,255,.45)' }}>取消</button>
+        <div className="flex items-center gap-3">
+          <button type="button" disabled={!picked.length} onClick={() => onConfirm(picked)}
+            className="rounded-full px-5 py-2.5 text-[14px] font-medium cursor-pointer disabled:opacity-40"
+            style={{ background: 'var(--color-brand)', color: '#fff' }}>
+            确定{picked.length ? `(${picked.length})` : ''}
+          </button>
+          <button type="button" onClick={onCancel} className="text-[12px] cursor-pointer" style={{ color: 'rgba(255,255,255,.45)' }}>取消</button>
+        </div>
       </div>
     </div>
   )
@@ -486,11 +507,13 @@ export function CustomizePage() {
     fetchRequirements(email)
       .then(async (r) => {
         if (!alive || !r.exists || !r.sentences.length) return
-        // 已存句子本就 region-explicit(补全时已写进地区);回填时解析出该已明确地区再分析,绝不让 analyze 猜。
+        // 已存句子本就 region-explicit(补全时已写进地区);回填时解析出全部已明确地区、逐个分析合并,绝不让 analyze 猜。
         await Promise.all(r.sentences.map(async (s) => {
           try {
             const res = await fetchResolveRegion(s, [])
-            cacheRef.current.set(s, await fetchAnalyze(s, res.region))
+            const rs = res.regions.length ? res.regions : ['']
+            const datas = await Promise.all(rs.map((rg) => fetchAnalyze(s, rg)))
+            cacheRef.current.set(s, mergeAnalyses(datas))
           } catch { cacheRef.current.set(s, presetToAIData(cleanRoots(segment(s)))) }
         }))
         if (!alive) return
@@ -513,8 +536,9 @@ export function CustomizePage() {
 
   const markets = useMemo(() => (graph ? marketsOf(graph) : []), [graph])
 
-  /* 用确定的(句子, 地区)跑分析 + 发射动画(沿用原 shred→reveal) */
-  const runAnalyze = useCallback((sentence: string, region: string) => {
+  /* 用确定的(句子, 地区集)跑分析 + 发射动画。多市场:每个市场各跑一次 analyze 再合并
+     → 产品根连到每个地区根(一对多),每个市场各自一簇市场情报。 */
+  const runAnalyze = useCallback((sentence: string, regions: string[]) => {
     clearTimers()
     setAdding(sentence); setRevealRing(0)
     const land = (data: AIData) => {
@@ -530,7 +554,10 @@ export function CustomizePage() {
       for (let k = 1; k <= K; k += 1) timers.current.push(window.setTimeout(() => setRevealRing(k), 250 + (k - 1) * 700))
       timers.current.push(window.setTimeout(() => { setRevealRing(99); setPhase('web') }, 250 + K * 700))
     }
-    fetchAnalyze(sentence, region).then(land).catch(() => land(presetToAIData(cleanRoots(segment(sentence)))))
+    const rs = regions.length ? regions : ['']
+    Promise.all(rs.map((rg) => fetchAnalyze(sentence, rg)))
+      .then((datas) => land(mergeAnalyses(datas)))
+      .catch(() => land(presetToAIData(cleanRoots(segment(sentence)))))
     if (reduced) { setPhase('clean'); return }
     setPhase('shred')
     timers.current.push(window.setTimeout(() => setPhase('clean'), 1300))
@@ -547,9 +574,9 @@ export function CustomizePage() {
       const knownMarkets = markets
       let res: ResolveResult
       try { res = await fetchResolveRegion(v, knownMarkets) }
-      catch { res = { region: '', source: 'needs_completion', suggestions: knownMarkets, countryCodes: [] } }
-      if (res.source === 'explicit' && res.region) {
-        runAnalyze(v, res.region)
+      catch { res = { regions: [], source: 'needs_completion', suggestions: knownMarkets, countryCodes: [] } }
+      if (res.source === 'explicit' && res.regions.length) {
+        runAnalyze(v, res.regions)
       } else {
         setPending({ sentence: v, suggestions: res.suggestions.length ? res.suggestions : knownMarkets })
       }
@@ -558,14 +585,15 @@ export function CustomizePage() {
     }
   }, [sentences, graph, markets, runAnalyze])
 
-  /* picker 选定地区:AI 重写句 → 用重写句跑分析 */
-  const confirmRegion = useCallback(async (region: string) => {
+  /* picker 确定(可多个市场):AI 把全部市场写进句子 → 逐市场分析合并 */
+  const confirmRegions = useCallback(async (regions: string[]) => {
     const p = pending
-    if (!p) return
+    if (!p || !regions.length) return
     setPending(null)
+    const joined = regions.join('、')
     let sentence = p.sentence
-    try { sentence = await fetchRewrite(p.sentence, region) } catch { sentence = `${p.sentence}(目标市场:${region})` }
-    runAnalyze(sentence, region)
+    try { sentence = await fetchRewrite(p.sentence, joined) } catch { sentence = `${p.sentence}(目标市场:${joined})` }
+    runAnalyze(sentence, regions)
   }, [pending, runAnalyze])
 
   /* 删除一句需求 */
@@ -813,7 +841,7 @@ export function CustomizePage() {
               </div>
               {pending && (
                 <RegionPicker sentence={pending.sentence} suggestions={pending.suggestions}
-                  onPick={confirmRegion} onCancel={() => setPending(null)} />
+                  onConfirm={confirmRegions} onCancel={() => setPending(null)} />
               )}
             </motion.section>
           )}
@@ -1046,7 +1074,7 @@ export function CustomizePage() {
                 </div>
                 {pending && (
                   <RegionPicker sentence={pending.sentence} suggestions={pending.suggestions}
-                    onPick={confirmRegion} onCancel={() => setPending(null)} />
+                    onConfirm={confirmRegions} onCancel={() => setPending(null)} />
                 )}
                 </div>
               </motion.section>
