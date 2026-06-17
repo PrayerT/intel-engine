@@ -30,3 +30,21 @@ def test_analyze_demand_empty_region_ok(monkeypatch):
     monkeypatch.setattr(backends, "ask_tool", lambda *a, **k: canned)
     out = backends.analyze_demand("做鞋")   # region 缺省="" → prompt 填"未指定",不崩
     assert out["groups"][0]["root"] == "鞋子"
+
+def test_resolve_region_explicit(monkeypatch):
+    monkeypatch.setattr(backends, "ask_tool",
+                        lambda *a, **k: {"has_region": True, "region": "美国", "country_codes": ["US"]})
+    out = backends.resolve_region("把手冲咖啡器具卖到美国", [])
+    assert out["source"] == "explicit"
+    assert out["region"] == "美国"
+    assert out["country_codes"] == ["us"]
+    assert out["suggestions"] == []
+
+def test_resolve_region_needs_completion(monkeypatch):
+    monkeypatch.setattr(backends, "ask_tool",
+                        lambda *a, **k: {"has_region": False, "suggestions": ["美国", "欧盟"]})
+    out = backends.resolve_region("我想做手冲咖啡器具", ["墨西哥"])
+    assert out["source"] == "needs_completion"
+    assert out["region"] == ""
+    assert out["suggestions"][0] == "墨西哥"     # 已知市场置顶
+    assert "美国" in out["suggestions"]
