@@ -219,8 +219,7 @@ interface ResolveResult {
   countryCodes: string[]
 }
 
-// 供后续任务(region 流程)使用
-export async function fetchResolveRegion(sentence: string, markets: string[]): Promise<ResolveResult> {
+async function fetchResolveRegion(sentence: string, markets: string[]): Promise<ResolveResult> {
   const r = await fetch(API_BASE + '/api/resolve_region?q=' + encodeURIComponent(sentence) + '&markets=' + encodeURIComponent(markets.join(',')))
   if (!r.ok) throw new Error('resolve http ' + r.status)
   const d = await r.json()
@@ -232,7 +231,7 @@ export async function fetchResolveRegion(sentence: string, markets: string[]): P
   }
 }
 
-export async function fetchRewrite(sentence: string, region: string): Promise<string> {
+async function fetchRewrite(sentence: string, region: string): Promise<string> {
   const r = await fetch(API_BASE + '/api/rewrite?q=' + encodeURIComponent(sentence) + '&region=' + encodeURIComponent(region))
   if (!r.ok) throw new Error('rewrite http ' + r.status)
   const d = await r.json()
@@ -420,6 +419,34 @@ function NodeChip({ node, x, y, originX, originY, fontSize, dimmed, active, dela
   )
 }
 
+function RegionPicker({ sentence, suggestions, onPick, onCancel }: {
+  sentence: string; suggestions: string[]; onPick: (region: string) => void; onCancel: () => void
+}) {
+  const [val, setVal] = useState('')
+  return (
+    <div className="absolute inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(6,10,16,.72)', backdropFilter: 'blur(4px)' }}>
+      <div className="w-full max-w-[440px] rounded-2xl p-6" style={{ background: '#0E1420', border: '1px solid rgba(255,255,255,.14)' }}>
+        <div className="mb-1 font-mono text-[11px] tracking-[0.16em] text-brandd">● 这条需求没说目标市场</div>
+        <div className="mb-4 text-[14px]" style={{ color: 'rgba(255,255,255,.6)' }}>「{sentence}」要卖到哪儿?选一个或自己填。</div>
+        <div className="mb-3 flex flex-wrap gap-2">
+          {suggestions.map((s) => (
+            <button key={s} type="button" onClick={() => onPick(s)} className="cursor-pointer rounded-full px-3.5 py-2 text-[13px]"
+              style={{ background: 'rgba(79,179,158,.14)', border: '1px solid rgba(79,179,158,.5)', color: '#fff' }}>{s}</button>
+          ))}
+        </div>
+        <form onSubmit={(e) => { e.preventDefault(); if (val.trim()) onPick(val.trim()) }} className="flex items-center gap-2">
+          <input value={val} onChange={(e) => setVal(e.target.value)} placeholder="自定义目标国家/地区…"
+            className="min-w-0 flex-1 rounded-full px-4 py-2.5 text-[14px] outline-none"
+            style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.16)', color: '#fff' }} />
+          <button type="submit" disabled={!val.trim()} className="shrink-0 rounded-full px-4 py-2.5 text-[14px] font-medium disabled:opacity-40"
+            style={{ background: 'var(--color-brand)', color: '#fff' }}>确定</button>
+        </form>
+        <button type="button" onClick={onCancel} className="mt-3 text-[12px] cursor-pointer" style={{ color: 'rgba(255,255,255,.45)' }}>取消</button>
+      </div>
+    </div>
+  )
+}
+
 /* -------------------------------------------------------------------- 主组件 */
 
 export function CustomizePage() {
@@ -438,7 +465,9 @@ export function CustomizePage() {
   const [cacheVer, setCacheVer] = useState(0)
   const [adding, setAdding] = useState<string | null>(null)
   const prevIdsRef = useRef<Set<string>>(new Set())
+  const resolvingRef = useRef(false)
   const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<{ sentence: string; suggestions: string[] } | null>(null)
 
   const [focus, setFocus] = useState<string | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
@@ -481,17 +510,14 @@ export function CustomizePage() {
 
   const markets = useMemo(() => (graph ? marketsOf(graph) : []), [graph])
 
-  /* 新增一句需求 */
-  const addSentence = useCallback((raw: string) => {
-    const v = raw.trim()
-    if (!v || sentences.includes(v)) return
-    prevIdsRef.current = new Set((graph?.nodes || []).map((n) => n.id))
+  /* 用确定的(句子, 地区)跑分析 + 发射动画(沿用原 shred→reveal) */
+  const runAnalyze = useCallback((sentence: string, region: string) => {
     clearTimers()
-    setAdding(v); setKw(''); setRevealRing(0)
+    setAdding(sentence); setRevealRing(0)
     const land = (data: AIData) => {
       clearTimers()   // analyze 快速返回时,清掉待执行的 shred→clean 计时器,避免把 reveal/web 打回 clean
-      cacheRef.current.set(v, data)
-      setSentences((prev) => prev.includes(v) ? prev : [...prev, v])
+      cacheRef.current.set(sentence, data)
+      setSentences((prev) => prev.includes(sentence) ? prev : [...prev, sentence])
       setCacheVer((x) => x + 1)
       setAdding(null)
       const merged = buildGraph(mergeAnalyses([...sentences.map((s) => cacheRef.current.get(s)!), data].filter(Boolean) as AIData[]))
@@ -501,11 +527,43 @@ export function CustomizePage() {
       for (let k = 1; k <= K; k += 1) timers.current.push(window.setTimeout(() => setRevealRing(k), 250 + (k - 1) * 700))
       timers.current.push(window.setTimeout(() => { setRevealRing(99); setPhase('web') }, 250 + K * 700))
     }
-    fetchAnalyze(v).then(land).catch(() => land(presetToAIData(cleanRoots(segment(v)))))
+    fetchAnalyze(sentence, region).then(land).catch(() => land(presetToAIData(cleanRoots(segment(sentence)))))
     if (reduced) { setPhase('clean'); return }
     setPhase('shred')
     timers.current.push(window.setTimeout(() => setPhase('clean'), 1300))
-  }, [sentences, graph, reduced, clearTimers])
+  }, [sentences, reduced, clearTimers])
+
+  /* 新增一句需求:先解析地区 */
+  const addSentence = useCallback(async (raw: string) => {
+    const v = raw.trim()
+    if (!v || sentences.includes(v) || resolvingRef.current) return
+    resolvingRef.current = true
+    try {
+      prevIdsRef.current = new Set((graph?.nodes || []).map((n) => n.id))
+      setKw('')
+      const knownMarkets = markets
+      let res: ResolveResult
+      try { res = await fetchResolveRegion(v, knownMarkets) }
+      catch { res = { region: '', source: 'needs_completion', suggestions: knownMarkets, countryCodes: [] } }
+      if (res.source === 'explicit' && res.region) {
+        runAnalyze(v, res.region)
+      } else {
+        setPending({ sentence: v, suggestions: res.suggestions.length ? res.suggestions : knownMarkets })
+      }
+    } finally {
+      resolvingRef.current = false
+    }
+  }, [sentences, graph, markets, runAnalyze])
+
+  /* picker 选定地区:AI 重写句 → 用重写句跑分析 */
+  const confirmRegion = useCallback(async (region: string) => {
+    const p = pending
+    if (!p) return
+    setPending(null)
+    let sentence = p.sentence
+    try { sentence = await fetchRewrite(p.sentence, region) } catch { sentence = `${p.sentence}(目标市场:${region})` }
+    runAnalyze(sentence, region)
+  }, [pending, runAnalyze])
 
   /* 删除一句需求 */
   const deleteSentence = useCallback((s: string) => {
@@ -748,6 +806,10 @@ export function CustomizePage() {
                   点四周的示例气泡可直接填入
                 </p>
               </div>
+              {pending && (
+                <RegionPicker sentence={pending.sentence} suggestions={pending.suggestions}
+                  onPick={confirmRegion} onCancel={() => setPending(null)} />
+              )}
             </motion.section>
           )}
 
@@ -844,6 +906,19 @@ export function CustomizePage() {
                 <div className="pointer-events-none absolute inset-x-0 top-1 z-10 text-center font-mono text-[10.5px] tracking-[0.18em]" style={{ color: 'rgba(255,255,255,.4)' }}>
                   {phase === 'reveal' ? 'NET · 逐圈发射 · 生长中' : 'NET · 关键词情报网络'} · <span style={{ color: 'var(--color-brandd)' }}>绿根词</span> / 白扩展 / <span style={{ color: 'var(--color-amber)' }}>琥珀盲点</span>
                 </div>
+                {markets.length > 0 && (
+                  <div className="pointer-events-none absolute inset-x-0 top-6 z-10 flex flex-wrap items-center justify-center gap-2 px-4">
+                    {markets.map((m) => {
+                      const c = marketColor(m, markets)
+                      return (
+                        <span key={m} className="rounded-full px-2.5 py-1 font-mono text-[10.5px]"
+                          style={{ background: 'rgba(255,255,255,.06)', border: `1px solid ${c}`, color: '#fff' }}>
+                          <span className="mr-1 inline-block h-2 w-2 rounded-full align-middle" style={{ background: c }} />{m}
+                        </span>
+                      )
+                    })}
+                  </div>
+                )}
 
                 {/* 可缩放/平移视口(填满右栏) */}
                 <div
@@ -964,6 +1039,10 @@ export function CustomizePage() {
                   <span className="mx-1 h-4 w-px" style={{ background: 'rgba(255,255,255,.14)' }} />
                   <button type="button" onClick={() => fitView(true)} className="flex h-8 items-center rounded-full px-2.5 text-[12px] cursor-pointer hover:bg-white/10" style={{ color: 'rgba(255,255,255,.85)' }}>适应</button>
                 </div>
+                {pending && (
+                  <RegionPicker sentence={pending.sentence} suggestions={pending.suggestions}
+                    onPick={confirmRegion} onCancel={() => setPending(null)} />
+                )}
                 </div>
               </motion.section>
           )}
