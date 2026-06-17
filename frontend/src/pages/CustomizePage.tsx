@@ -486,9 +486,12 @@ export function CustomizePage() {
     fetchRequirements(email)
       .then(async (r) => {
         if (!alive || !r.exists || !r.sentences.length) return
+        // 已存句子本就 region-explicit(补全时已写进地区);回填时解析出该已明确地区再分析,绝不让 analyze 猜。
         await Promise.all(r.sentences.map(async (s) => {
-          try { cacheRef.current.set(s, await fetchAnalyze(s)) }
-          catch { cacheRef.current.set(s, presetToAIData(cleanRoots(segment(s)))) }
+          try {
+            const res = await fetchResolveRegion(s, [])
+            cacheRef.current.set(s, await fetchAnalyze(s, res.region))
+          } catch { cacheRef.current.set(s, presetToAIData(cleanRoots(segment(s)))) }
         }))
         if (!alive) return
         setSentences(r.sentences)
