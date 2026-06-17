@@ -60,16 +60,16 @@ def _post_stream(url, payload, key=None, timeout=120):
                 yield tok
 
 # ===== 流式分析:LLM 逐行输出关键词网络,边生成边按行 yield(SSE 端点用) =====
-# 上限(防 LLM 在行协议下跑飞;与函数调用版规模对齐)
-_S_MAX_PRODUCT, _S_MAX_RINGS, _S_MAX_PER_RING, _S_MAX_WORDS = 4, 3, 6, 54
+# 结构(根数/圈数/每圈词数)完全交给 LLM 自定;仅用 max_tokens 做 token 预算安全阀防跑飞,不数节点。
+_STREAM_MAX_TOKENS = 1100
 _ANALYZE_STREAM = ("你在帮中国跨境卖家做出海/外贸情报。需求: {q}\n已确定目标市场(地区): {region}\n"
-    "请【逐行】输出一张【精炼】的关键词情报网络,每行一个节点,严格用下面管道符格式,不要任何额外文字/解释/markdown/代码块:\n"
+    "请【逐行】输出一张关键词情报网络,每行一个节点,严格用下面管道符格式,不要任何额外文字/解释/markdown/代码块:\n"
     "ROOT|product|<产品品类根词>\n"
     "ROOT|region|<目标市场>|<该地区ISO3166两字母码小写,如us/mx/de>\n"
     "WORD|<所属根词>|<圈号,1是最内圈>|<关键词,2-8字>|<是否盲点,0或1>\n"
-    "输出顺序=生长顺序:先输出全部 ROOT 行(【最多 4 个】产品根 + 恰一个地区根=目标市场「{region}」),"
+    "输出顺序=生长顺序:先输出全部 ROOT 行(若干产品根 + 恰一个地区根=目标市场「{region}」),"
     "再由内到外逐圈输出 WORD 行。\n"
-    "【规模上限,务必精简】:产品根≤4;每根≤3圈;每圈≤6个词;总词数≤50。挑最关键的,不要凑数、不要发散。\n"
+    "【精炼】:根数、圈数、每圈词数你按信息价值自定,只放最关键的——宁可少而准,不凑数、不发散。\n"
     "- product 根的 WORD:只放品类细化/配件/规格/材质/用途,【严禁】国家/认证/关税/海关/平台/物流/支付等市场词。\n"
     "- region 根的 WORD:只放该市场入市要素——进口关税/HS、海关清关、强制认证(美FDA/FCC、墨NOM、欧CE…)、电商平台与规则、物流、支付、合规红线。\n"
     "- 盲点=用户大概率没想到但高相关的词,该 WORD 末位标 1(其余标 0),每根标几个盲点即可。\n"
@@ -77,51 +77,22 @@ _ANALYZE_STREAM = ("你在帮中国跨境卖家做出海/外贸情报。需求: 
 
 def analyze_stream_lines(sentence, region):
     """生成器:逐行 yield LLM 流式输出的完整行(供 /api/analyze/stream)。行协议见 _ANALYZE_STREAM。
-    后端强制上限:防 LLM 跑飞;超限即停止 yield 并提前断流(省 token)。"""
+    结构由 LLM 自定;仅靠 max_tokens 预算防跑飞(不在后端数节点/塑形)。前端按行解析+去重。"""
     if SUM_BACKEND != "deepseek":
         return
     payload = {"model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
                "messages": [{"role": "user", "content": _ANALYZE_STREAM.format(q=(sentence or "")[:200], region=(region or "").strip() or "未指定")}],
-               "stream": True, "temperature": 0.3}
-    roots = {}          # root -> kind(去重 + 数产品根)
-    ring_words = {}     # (root, ring) -> 已出词数
-    total = 0
+               "stream": True, "temperature": 0.3, "max_tokens": _STREAM_MAX_TOKENS}
     buf = ""
-    stop = False
     for tok in _post_stream("https://api.deepseek.com/v1/chat/completions", payload, DEEPSEEK_KEY, 120):
         buf += tok
         while "\n" in buf:
             ln, buf = buf.split("\n", 1)
             ln = ln.strip()
-            if not ln:
-                continue
-            parts = [p.strip() for p in ln.split("|")]
-            if parts[0] == "ROOT" and len(parts) >= 3 and parts[2]:
-                kind = "region" if parts[1] == "region" else "product"
-                if parts[2] in roots:
-                    continue
-                if kind == "product" and sum(1 for k in roots.values() if k == "product") >= _S_MAX_PRODUCT:
-                    continue
-                roots[parts[2]] = kind
+            if ln:
                 yield ln
-            elif parts[0] == "WORD" and len(parts) >= 4 and parts[1] and parts[3]:
-                try:
-                    k = int(parts[2])
-                except Exception:
-                    continue
-                if k < 1 or k > _S_MAX_RINGS:
-                    continue
-                if total >= _S_MAX_WORDS:
-                    stop = True; break
-                key = (parts[1], k)
-                if ring_words.get(key, 0) >= _S_MAX_PER_RING:
-                    continue
-                ring_words[key] = ring_words.get(key, 0) + 1
-                total += 1
-                yield ln
-            # 其它行忽略
-        if stop:
-            break       # 退出 for → 关闭流(停 LLM,省 token)
+    if buf.strip():
+        yield buf.strip()
 
 def embed(text):
     text = (text or "")[:1500]
