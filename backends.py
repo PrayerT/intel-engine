@@ -287,20 +287,25 @@ def resolve_region(sentence, known_markets=None):
             "suggestions": suggestions, "country_codes": []}
 
 
-_REWRITE = ("把下面的跨境外贸需求句改写成一句自然、完整的中文, 明确写出目标市场【{region}】, "
-    "保留原意, 不加多余信息, 只输出改写后的句子。\n原句: {sentence}")
+_REWRITE = ("用户的跨境外贸需求原句: {sentence}\n"
+    "已确定目标市场:【{region}】。请把原句改写成一句自然、完整的中文需求, "
+    "句中【必须明确出现目标市场「{region}」】(例:'我想做手冲咖啡器具' + 美国 → '我想把手冲咖啡器具卖到美国')。"
+    "保留原产品/品类不变, 不要解释、不要加引号, 只通过 rewrite_sentence 返回改写后的整句。")
 
 def rewrite_with_region(sentence, region):
-    """把目标地区自然融入需求句; region 为空原样返回; LLM 失败机械兜底。"""
+    """把目标地区融入需求句, 保证返回句一定包含该地区; region 空则原样返回。
+    LLM 偶尔照抄原句(不写入地区), 故事后校验: 返回句不含地区就机械补全。"""
     s = (sentence or "").strip(); rg = (region or "").strip()
-    if not s or not rg:
+    if not s or not rg or rg in s:    # 空, 或句中已含该地区 → 无需改写
         return s
     d = ask_tool(_REWRITE.format(sentence=s[:200], region=rg),
                  "rewrite_sentence", "把目标市场写进需求句",
                  {"type": "object", "properties": {"sentence": {"type": "string"}},
                   "required": ["sentence"]}) or {}
     out = (d.get("sentence") or "").strip()
-    return out or f"{s}(目标市场:{rg})"
+    if out and rg in out:             # LLM 改写且确实写进了地区
+        return out
+    return f"{s},销往{rg}"            # 兜底: 保证句中一定含地区
 
 
 # ========== 信源发现: 规划地区查询 + 对发现的域名分层 ==========

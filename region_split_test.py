@@ -80,3 +80,17 @@ def test_rewrite_with_region(monkeypatch):
 def test_rewrite_with_region_no_region_returns_original(monkeypatch):
     monkeypatch.setattr(backends, "ask_tool", lambda *a, **k: {})
     assert backends.rewrite_with_region("我想做手冲咖啡器具", "") == "我想做手冲咖啡器具"
+
+def test_rewrite_with_region_echo_fallback(monkeypatch):
+    # LLM 照抄原句(没写进地区)→ 事后校验机械补全, 保证句中含地区
+    monkeypatch.setattr(backends, "ask_tool", lambda *a, **k: {"sentence": "我想做手冲咖啡器具"})
+    out = backends.rewrite_with_region("我想做手冲咖啡器具", "美国")
+    assert "美国" in out
+    assert out.startswith("我想做手冲咖啡器具")
+
+def test_rewrite_with_region_already_has_region(monkeypatch):
+    # 句中已含该地区 → 直接返回, 不调用 LLM
+    def _boom(*a, **k):
+        raise AssertionError("不该调用 ask_tool")
+    monkeypatch.setattr(backends, "ask_tool", _boom)
+    assert backends.rewrite_with_region("把鞋卖到美国市场", "美国") == "把鞋卖到美国市场"
