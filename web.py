@@ -9,7 +9,7 @@ import os, sys, json, html, hashlib, sqlite3, urllib.parse, re, threading, mimet
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from engine import embed, cosine, MATCH_THRESHOLD, KNOWN_REGIONS, ensure_summary
-from backends import ask_json, analyze_demand
+from backends import ask_json, analyze_demand, resolve_region, rewrite_with_region
 from pipeline import populate_sub
 import analysis
 
@@ -683,8 +683,18 @@ class H(BaseHTTPRequestHandler):
             self._send(200, json.dumps(api_requirements(email), ensure_ascii=False), "application/json")
         elif u.path == "/api/analyze":
             q = qs.get("q", [""])[0].strip()
-            result = analyze_demand(q) if q else {"roots": [], "groups": []}
+            region = qs.get("region", [""])[0].strip()
+            result = analyze_demand(q, region) if q else {"roots": [], "groups": []}
             self._send(200, json.dumps(result, ensure_ascii=False), "application/json")
+        elif u.path == "/api/resolve_region":
+            q = qs.get("q", [""])[0].strip()
+            markets = [m.strip() for m in qs.get("markets", [""])[0].split(",") if m.strip()]
+            result = resolve_region(q, markets) if q else {"region": "", "source": "needs_completion", "suggestions": [], "country_codes": []}
+            self._send(200, json.dumps(result, ensure_ascii=False), "application/json")
+        elif u.path == "/api/rewrite":
+            q = qs.get("q", [""])[0].strip()
+            region = qs.get("region", [""])[0].strip()
+            self._send(200, json.dumps({"sentence": rewrite_with_region(q, region)}, ensure_ascii=False), "application/json")
         elif u.path == "/api/discover":
             q = qs.get("q", [""])[0].strip()
             if not q:
