@@ -117,7 +117,7 @@ def _merge_discoveries(discs):
 
 def populate_sub(email, query_text):
     """后台任务: 对需求里【每一句】各做信源发现, 跨句合并去重 -> 对合并候选定向抓取 -> 入库。
-    无发现源时回退老路径(墨西哥 Google News)。返回新入库条数。"""
+    无发现源时: 地区确为墨西哥才回退老管线(gnews gl=MX + DOF, 西语专用); 其他地区宁空勿错配。返回新入库条数。"""
     try:
         _set_status(email, "populating")
         sentences = [s for s in (query_text or "").split("\n") if s.strip()] or [query_text]
@@ -133,12 +133,17 @@ def populate_sub(email, query_text):
         if sources and cands:                  # 主路径: AI 全网发现的信源
             proc, expanded = _process_disc, [s["name"] for s in sources]
             note = f"逐句发现 {len(sources)} 个「{disc.get('region') or '全球'}」信源"
-        else:                                  # 回退: 关键词脑暴 + 墨西哥 Google News
-            queries, note = expand_keywords(query_text)
-            if not queries:
-                queries = [query_text]
-            cands = crawl_for_keywords(queries)
-            proc, expanded = _process_candidate, queries
+        else:                                  # 信源发现为空
+            fb_region = disc.get("region") or ""
+            if "墨西哥" in fb_region:            # gnews(gl=MX,西语)+DOF 是墨西哥专用老管线, 仅地区确为墨西哥时启用
+                queries, note = expand_keywords(query_text)
+                if not queries:
+                    queries = [query_text]
+                cands = crawl_for_keywords(queries)
+                proc, expanded = _process_candidate, queries
+            else:                              # 其他地区: 老管线只产墨西哥情报且会错标地区, 宁空勿错配
+                cands, proc, expanded = [], _process_candidate, []
+                note = f"未发现「{fb_region or '目标地区'}」可用信源(已跳过墨西哥回退, 避免地区错配)"
         with ThreadPoolExecutor(max_workers=6) as ex:
             results = list(ex.map(proc, cands))
         raws = [r for r in results if r]
