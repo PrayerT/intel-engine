@@ -1,0 +1,32 @@
+# region_split_test.py
+import backends
+
+def test_analyze_demand_kind_and_country_codes(monkeypatch):
+    canned = {
+        "roots": ["手冲咖啡器具", "美国"],
+        "groups": [
+            {"root": "手冲咖啡器具", "kind": "product", "rings": [["滤杯", "V60"]], "blindspots": []},
+            {"root": "美国", "kind": "region", "rings": [["FDA", "关税"]],
+             "blindspots": ["FCC"], "country_codes": ["US", "us", "x"]},
+        ],
+    }
+    monkeypatch.setattr(backends, "ask_tool", lambda *a, **k: canned)
+    out = backends.analyze_demand("我想把手冲咖啡器具出口到美国", region="美国")
+    g = {x["root"]: x for x in out["groups"]}
+    assert g["手冲咖啡器具"]["kind"] == "product"
+    assert "country_codes" not in g["手冲咖啡器具"]
+    assert g["美国"]["kind"] == "region"
+    assert g["美国"]["country_codes"] == ["us"]      # US→us,去重,丢弃非2位
+    assert g["美国"]["rings"] == [["FDA", "关税"]]
+
+def test_analyze_demand_default_kind_product(monkeypatch):
+    canned = {"roots": ["鞋子"], "groups": [{"root": "鞋子", "rings": [["运动鞋"]], "blindspots": []}]}
+    monkeypatch.setattr(backends, "ask_tool", lambda *a, **k: canned)
+    out = backends.analyze_demand("做鞋", region="墨西哥")
+    assert out["groups"][0]["kind"] == "product"   # 缺 kind 默认 product
+
+def test_analyze_demand_empty_region_ok(monkeypatch):
+    canned = {"roots": ["鞋子"], "groups": [{"root": "鞋子", "kind": "product", "rings": [["运动鞋"]], "blindspots": []}]}
+    monkeypatch.setattr(backends, "ask_tool", lambda *a, **k: canned)
+    out = backends.analyze_demand("做鞋")   # region 缺省="" → prompt 填"未指定",不崩
+    assert out["groups"][0]["root"] == "鞋子"

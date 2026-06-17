@@ -148,17 +148,18 @@ def expand_keywords(seed):
 
 
 # ========== 关键词分析页: 外贸需求 -> 中文关键词情报网络(自定圈数, function calling) ==========
-_ANALYZE = ("你在帮中国跨境卖家做出海/外贸情报。用户描述想做的生意: {sentence}\n"
-    "把它解析成一张关键词情报网络, 全部用【中文】(平台名/税则号/认证缩写可保留原文):\n"
-    "- roots: 提取真正的【主题词】(品类/地区/业务实体), 去掉'我/想/做/的'这类口语虚词。\n"
-    "- 对每个 root, 由内到外分成【若干圈】rings —— 圈数你按该词的信息纵深【自行决定】: "
-    "简单的 1-2 圈, 复杂的 3 圈以上。每圈是一个该层关键词数组, 每词 2-8 字、具体、去重、"
-    "能在该生意对应真实市场的新闻或官方渠道检索到。由内到外语义从'核心细化/规范说法'逐步过渡到"
-    "'外围关联环节(关税/海关/认证/物流/支付/平台规则)'乃至'用户没想到但高相关的盲点'。\n"
-    "- blindspots: 上面 rings 里出现过的词中, 属于'用户大概率没想到但高度相关'的盲点词子集。\n"
-    "【关键】严格围绕用户输入的【目标地区/市场】展开 —— 用户提到哪个地区, 就只用那个地区的"
-    "关税/认证/平台/渠道(例:中东=GCC/Halal/SASO,墨西哥=NOM/IMMEX/DOF,欧盟=CE/CBAM,美国=FDA/FCC);"
-    "没提地区才按品类做地区中性展开。绝不掺入用户没提到的国家或地区。\n"
+_ANALYZE = ("你在帮中国跨境卖家做出海/外贸情报。用户想做的生意: {sentence}\n"
+    "已确定目标市场(地区): {region}\n"
+    "把它解析成一张关键词情报网络, 全部用【中文】(平台名/税则号/认证缩写可保留原文)。\n"
+    "roots 分两类, 每个 root 一个 group, group 必须标 kind:\n"
+    "- kind='product' 产品根: 从需求提取的品类/产品(去掉'我/想/做/的'等虚词)。其 rings 由内到外【只讲产品本身】"
+    "——品类细化/配件/规格/材质/用途/关联品类。【严禁】出现任何国家、认证、关税、海关、平台、物流、支付等市场词。\n"
+    "- kind='region' 地区根: root 必须就是目标市场「{region}」, 有且仅有一个。其 rings 由内到外讲【该市场入市要素】"
+    "——进口关税/HS税则、海关清关、强制认证体系(墨西哥=NOM/IMMEX/DOF,美国=FDA/FCC,欧盟=CE/CBAM,中东=SASO/Halal)、"
+    "主流电商平台与规则、物流仓储、支付、合规红线。并给 country_codes(该地区 ISO3166 两字母码,小写)。\n"
+    "每个 root 圈数你按信息纵深【自行决定】(简单1-2圈,复杂3+圈);每词 2-8 字、具体、去重、能在真实新闻/官方渠道检索到。\n"
+    "blindspots: 各 group 的 rings 里属于'用户大概率没想到但高相关'的盲点词子集。\n"
+    "【关键】认证/关税/平台等市场词只能出现在 region 根, 绝不掺进 product 根; 也绝不引入「{region}」以外的国家或地区。\n"
     "通过 build_keyword_network 函数返回结构化结果。")
 
 _ANALYZE_SCHEMA = {
@@ -175,6 +176,10 @@ _ANALYZE_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "root": {"type": "string", "description": "主题词, 须出现在 roots 中"},
+                    "kind": {"type": "string", "enum": ["product", "region"],
+                             "description": "product=产品根(只品类词) / region=地区根(只市场词)"},
+                    "country_codes": {"type": "array", "items": {"type": "string"},
+                                      "description": "region 根: 该地区 ISO3166 两字母码(小写); product 根留空"},
                     "rings": {
                         "type": "array",
                         "description": "由内到外的若干圈, 圈数自行决定(简单1-2圈,复杂3+圈); 每圈是该层关键词数组",
@@ -185,7 +190,7 @@ _ANALYZE_SCHEMA = {
                         "description": "rings 中出现过的词里属于'没想到但高相关'的盲点词子集",
                     },
                 },
-                "required": ["root", "rings", "blindspots"],
+                "required": ["root", "kind", "rings", "blindspots"],
             },
         },
     },
@@ -201,14 +206,26 @@ def _clean_words(arr, n):
                 seen.add(x); out.append(x)
     return out[:n]
 
-def analyze_demand(sentence):
-    """把外贸需求解析成关键词情报网络(自定圈数): roots + 每个 root 的 rings(变长) + blindspots。
-    返回 {"roots":[...], "groups":[{"root","rings":[[...]],"blindspots":[...]}]}; 失败返回空结构。
-    偶发空返回(tool-call 瞬时失败)时降温重试一次,降低前端退回本地预设的概率。"""
-    prompt = _ANALYZE.format(sentence=(sentence or "")[:200])
+def _clean_codes(arr, n=20):
+    # ISO3166 两字母码:小写、去重、截断 n 个
+    out, seen = [], set()
+    for c in (arr or []):
+        if isinstance(c, str) and len(c.strip()) == 2:
+            cc = c.strip().lower()
+            if cc not in seen:
+                seen.add(cc); out.append(cc)
+    return out[:n]
+
+def analyze_demand(sentence, region=""):
+    """把外贸需求解析成关键词情报网络: roots 分 product/region 两类根,
+    认证/关税/平台只挂 region 根; region 由调用方(地区解析阶梯)给定。
+    返回 {"roots":[...], "groups":[{"root","kind","rings","blindspots"[,"country_codes"]}]}。
+    偶发空返回时降温重试一次。"""
+    prompt = _ANALYZE.format(sentence=(sentence or "")[:200], region=(region or "").strip() or "未指定")
     roots, groups = [], []
     for temp in (0.3, 0.0):
-        d = ask_tool(prompt, "build_keyword_network", "构建外贸需求的关键词情报网络(自定圈数)", _ANALYZE_SCHEMA, temperature=temp) or {}
+        d = ask_tool(prompt, "build_keyword_network",
+                     "构建外贸需求的关键词情报网络(产品根/地区根分离)", _ANALYZE_SCHEMA, temperature=temp) or {}
         roots = _clean_words(d.get("roots"), 8)
         groups = []
         for g in (d.get("groups") or []):
@@ -222,8 +239,13 @@ def analyze_demand(sentence):
                 cw = _clean_words(r, 6)
                 if cw:
                     rings.append(cw)
-            groups.append({"root": root, "rings": rings, "blindspots": _clean_words(g.get("blindspots"), 8)})
-        if groups:                 # 拿到有效结果即返回;空则降温重试一次
+            kind = "region" if g.get("kind") == "region" else "product"
+            blindspots = _clean_words(g.get("blindspots"), 8)
+            grp = {"root": root, "kind": kind, "rings": rings, "blindspots": blindspots}
+            if kind == "region":
+                grp["country_codes"] = _clean_codes(g.get("country_codes"))
+            groups.append(grp)
+        if groups:
             break
     return {"roots": roots, "groups": groups}
 
@@ -250,7 +272,7 @@ def plan_sources(sentence):
     """LLM 规划:目标地区 + 本地语言 + 用于发现官方/权威信源的搜索查询。"""
     d = ask_tool(_PLAN_SOURCES.format(sentence=(sentence or "")[:200]),
                  "plan_source_search", "规划该生意目标市场的信源搜索", _PLAN_SCHEMA) or {}
-    ccs = [c.strip().lower() for c in (d.get("country_codes") or []) if isinstance(c, str) and len(c.strip()) == 2]
+    ccs = _clean_codes(d.get("country_codes"))
     return {"region": (d.get("region") or "").strip(),
             "language": (d.get("language") or "").strip(),
             "queries": _clean_words(d.get("queries"), 8),
