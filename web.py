@@ -715,6 +715,31 @@ class H(BaseHTTPRequestHandler):
                     break
                 _t.sleep(1)
             return
+        elif u.path == "/api/stream_probe":
+            # 真·LLM 流式探针:逐行推 LLM 生成的关键词网络。验证后删。
+            from backends import stream_probe_lines
+            q = qs.get("q", [""])[0].strip()
+            region = qs.get("region", [""])[0].strip()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            try:
+                for ln in stream_probe_lines(q, region):
+                    self.wfile.write(("event: line\ndata: " + ln.replace("\r", "") + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+            except Exception as e:
+                try:
+                    self.wfile.write(("event: err\ndata: " + str(e)[:120] + "\n\n").encode("utf-8")); self.wfile.flush()
+                except Exception:
+                    pass
+            try:
+                self.wfile.write(b"event: done\ndata: {}\n\n"); self.wfile.flush()
+            except Exception:
+                pass
+            return
         elif u.path == "/api/discover":
             q = qs.get("q", [""])[0].strip()
             if not q:

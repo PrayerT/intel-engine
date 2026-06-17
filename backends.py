@@ -37,6 +37,55 @@ def _post(url, payload, key=None, timeout=90):
         body = e.read().decode("utf-8", "ignore")[:400]
         raise RuntimeError(f"HTTP {e.code} {url.split('//')[-1].split('/')[0]}: {body}") from None
 
+def _post_stream(url, payload, key=None, timeout=120):
+    """流式 POST(OpenAI/DeepSeek 兼容 SSE):逐个 yield content 增量 token。"""
+    h = {"Content-Type": "application/json"}
+    if key:
+        h["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=h)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        for raw in r:                       # 按 \n 行迭代(HTTP chunked 增量到达)
+            line = raw.decode("utf-8", "ignore").strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                obj = json.loads(data)
+                tok = (obj["choices"][0].get("delta", {}) or {}).get("content") or ""
+            except Exception:
+                tok = ""
+            if tok:
+                yield tok
+
+# ===== 流式探针:让 LLM 逐行输出关键词网络,边生成边按行 yield(验证 TTFT/间隔) =====
+_STREAM_PROBE = ("你在帮中国跨境卖家做外贸情报。需求: {q}\n目标市场: {region}\n"
+    "请【逐行】输出关键词情报网络,每行一个节点,严格用下面管道符格式,不要任何额外文字/解释/markdown/代码块:\n"
+    "ROOT|product|<产品品类根词>\n"
+    "ROOT|region|<目标市场>\n"
+    "WORD|<所属根词>|<圈号,1是最内圈>|<关键词>|<是否盲点0或1>\n"
+    "先输出全部 ROOT 行(若干产品根 + 一个地区根=目标市场),再由内到外逐圈输出 WORD 行。"
+    "认证/关税/海关/平台/物流等市场词只挂 region 根, 产品根只放品类/配件/规格词。圈数按信息量自定(1-3圈)。")
+
+def stream_probe_lines(q, region):
+    """生成器:逐行 yield LLM 流式输出的完整行(探针用)。"""
+    if SUM_BACKEND != "deepseek":
+        return
+    payload = {"model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+               "messages": [{"role": "user", "content": _STREAM_PROBE.format(q=(q or "")[:200], region=region or "未指定")}],
+               "stream": True, "temperature": 0.3}
+    buf = ""
+    for tok in _post_stream("https://api.deepseek.com/v1/chat/completions", payload, DEEPSEEK_KEY, 120):
+        buf += tok
+        while "\n" in buf:
+            ln, buf = buf.split("\n", 1)
+            ln = ln.strip()
+            if ln:
+                yield ln
+    if buf.strip():
+        yield buf.strip()
+
 def embed(text):
     text = (text or "")[:1500]
     if EMBED_BACKEND == "siliconflow":
