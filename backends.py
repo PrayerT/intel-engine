@@ -59,21 +59,25 @@ def _post_stream(url, payload, key=None, timeout=120):
             if tok:
                 yield tok
 
-# ===== 流式探针:让 LLM 逐行输出关键词网络,边生成边按行 yield(验证 TTFT/间隔) =====
-_STREAM_PROBE = ("你在帮中国跨境卖家做外贸情报。需求: {q}\n目标市场: {region}\n"
-    "请【逐行】输出关键词情报网络,每行一个节点,严格用下面管道符格式,不要任何额外文字/解释/markdown/代码块:\n"
+# ===== 流式分析:LLM 逐行输出关键词网络,边生成边按行 yield(SSE 端点用) =====
+_ANALYZE_STREAM = ("你在帮中国跨境卖家做出海/外贸情报。需求: {q}\n已确定目标市场(地区): {region}\n"
+    "请【逐行】输出一张关键词情报网络,每行一个节点,严格用下面管道符格式,不要任何额外文字/解释/markdown/代码块:\n"
     "ROOT|product|<产品品类根词>\n"
-    "ROOT|region|<目标市场>\n"
-    "WORD|<所属根词>|<圈号,1是最内圈>|<关键词>|<是否盲点0或1>\n"
-    "先输出全部 ROOT 行(若干产品根 + 一个地区根=目标市场),再由内到外逐圈输出 WORD 行。"
-    "认证/关税/海关/平台/物流等市场词只挂 region 根, 产品根只放品类/配件/规格词。圈数按信息量自定(1-3圈)。")
+    "ROOT|region|<目标市场>|<该地区ISO3166两字母码小写,如us/mx/de>\n"
+    "WORD|<所属根词>|<圈号,1是最内圈>|<关键词,2-8字>|<是否盲点,0或1>\n"
+    "输出顺序=生长顺序:先输出全部 ROOT 行(若干产品根 + 恰一个地区根=目标市场「{region}」),"
+    "再由内到外逐圈输出 WORD 行。\n"
+    "- product 根的 WORD:只放品类细化/配件/规格/材质/用途,【严禁】国家/认证/关税/海关/平台/物流/支付等市场词。\n"
+    "- region 根的 WORD:只放该市场入市要素——进口关税/HS、海关清关、强制认证(美FDA/FCC、墨NOM、欧CE…)、电商平台与规则、物流、支付、合规红线。\n"
+    "- 盲点=用户大概率没想到但高相关的词,该 WORD 末位标 1(其余标 0),每根至少标几个盲点。\n"
+    "圈数你按信息纵深自定(简单1-2圈,复杂3圈+)。每词具体、去重、能在真实新闻/官方渠道检索到。")
 
-def stream_probe_lines(q, region):
-    """生成器:逐行 yield LLM 流式输出的完整行(探针用)。"""
+def analyze_stream_lines(sentence, region):
+    """生成器:逐行 yield LLM 流式输出的完整行(供 /api/analyze/stream)。行协议见 _ANALYZE_STREAM。"""
     if SUM_BACKEND != "deepseek":
         return
     payload = {"model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
-               "messages": [{"role": "user", "content": _STREAM_PROBE.format(q=(q or "")[:200], region=region or "未指定")}],
+               "messages": [{"role": "user", "content": _ANALYZE_STREAM.format(q=(sentence or "")[:200], region=(region or "").strip() or "未指定")}],
                "stream": True, "temperature": 0.3}
     buf = ""
     for tok in _post_stream("https://api.deepseek.com/v1/chat/completions", payload, DEEPSEEK_KEY, 120):

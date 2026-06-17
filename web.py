@@ -698,41 +698,25 @@ class H(BaseHTTPRequestHandler):
             q = qs.get("q", [""])[0].strip()
             region = qs.get("region", [""])[0].strip()
             self._send(200, json.dumps({"sentence": rewrite_with_region(q, region)}, ensure_ascii=False), "application/json")
-        elif u.path == "/api/sse_probe":
-            # 流式可行性探针:每秒推一帧,带 X-Accel-Buffering:no 关 Tengine 缓冲。验证后删。
-            import time as _t
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("X-Accel-Buffering", "no")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            for i in range(4):
-                try:
-                    self.wfile.write(f"event: tick\ndata: {{\"i\":{i},\"t\":{_t.time():.3f}}}\n\n".encode("utf-8"))
-                    self.wfile.flush()
-                except Exception:
-                    break
-                _t.sleep(1)
-            return
-        elif u.path == "/api/stream_probe":
-            # 真·LLM 流式探针:逐行推 LLM 生成的关键词网络。验证后删。
-            from backends import stream_probe_lines
+        elif u.path == "/api/analyze/stream":
+            # 流式逐节点分析:LLM 边生成边按行推 SSE。X-Accel-Buffering:no 关 CDN(Tengine)缓冲。
+            from backends import analyze_stream_lines
             q = qs.get("q", [""])[0].strip()
             region = qs.get("region", [""])[0].strip()
             self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("X-Accel-Buffering", "no")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
             try:
-                for ln in stream_probe_lines(q, region):
-                    self.wfile.write(("event: line\ndata: " + ln.replace("\r", "") + "\n\n").encode("utf-8"))
-                    self.wfile.flush()
+                if q:
+                    for ln in analyze_stream_lines(q, region):
+                        self.wfile.write(("event: line\ndata: " + ln.replace("\r", "") + "\n\n").encode("utf-8"))
+                        self.wfile.flush()
             except Exception as e:
                 try:
-                    self.wfile.write(("event: err\ndata: " + str(e)[:120] + "\n\n").encode("utf-8")); self.wfile.flush()
+                    self.wfile.write(("event: err\ndata: " + str(e)[:120].replace("\n", " ") + "\n\n").encode("utf-8")); self.wfile.flush()
                 except Exception:
                     pass
             try:
