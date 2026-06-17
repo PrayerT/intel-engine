@@ -1,10 +1,14 @@
 /* 关键词情报网络的纯数据/布局核心:句子分析结果合并 → 圈结构图 → 逐圈可读性适配的像素布局。
  * 与 React/DOM 解耦,便于复用与类型检查。圈数由后端 LLM 决定(AIGroup.rings 变长)。 */
 
+export type RootKind = 'product' | 'region'
+
 export interface AIGroup {
   root: string
-  rings: string[][]    // 由内到外的若干圈,长度=圈数(LLM 决定)
-  blindspots: string[] // rings 中属于盲点的词(amber)
+  kind: RootKind            // product=品类根(中性) / region=地区根(按市场染色)
+  rings: string[][]
+  blindspots: string[]
+  countryCodes?: string[]   // region 根: ISO2 码
 }
 export interface AIData {
   roots: string[]
@@ -16,10 +20,12 @@ export interface GraphNode {
   id: string
   label: string
   kind: NodeKind
-  ring: number          // 0=根,1..K
+  ring: number
   root: string
   rootIndex: number
-  parentId: string | null  // 发射源 / 连线锚点
+  parentId: string | null
+  groupKind: RootKind       // 该节点所属 group 的 product/region
+  market: string            // region 类:所属市场(=地区根 label);product 类:''
 }
 export interface GraphEdge {
   from: string
@@ -41,7 +47,7 @@ export function mergeAnalyses(list: (AIData | null | undefined)[]): AIData {
   const byRoot = new Map<string, AIGroup>()
   const ensure = (root: string) => {
     if (!byRoot.has(root)) {
-      byRoot.set(root, { root, rings: [], blindspots: [] })
+      byRoot.set(root, { root, kind: 'product', rings: [], blindspots: [], countryCodes: [] })
       roots.push(root)
     }
     return byRoot.get(root) as AIGroup
@@ -52,6 +58,11 @@ export function mergeAnalyses(list: (AIData | null | undefined)[]): AIData {
       const root = (g.root || '').trim()
       if (!root) continue
       const acc = ensure(root)
+      if (g.kind === 'region') acc.kind = 'region'
+      const codes = acc.countryCodes as string[]
+      for (const c of g.countryCodes || []) {
+        if (c && !codes.includes(c)) codes.push(c)
+      }
       ;(g.rings || []).forEach((ring, k) => {
         if (!acc.rings[k]) acc.rings[k] = []
         for (const w of ring || []) {
@@ -81,26 +92,28 @@ export function buildGraph(data: AIData): Graph {
   const groups = data.groups || []
   const add = (
     label: string, kind: NodeKind, ring: number, root: string, rootIndex: number, parentId: string | null,
+    groupKind: RootKind, market: string,
   ): string | null => {
     const id = `${root}#${ring}#${label}`
     if (seen.has(id)) return null
     seen.add(id)
-    nodes.push({ id, label, kind, ring, root, rootIndex, parentId })
+    nodes.push({ id, label, kind, ring, root, rootIndex, parentId, groupKind, market })
     return id
   }
   let maxRing = 0
   groups.forEach((g, idx) => {
     const blind = new Set(g.blindspots || [])
-    const rootId = add(g.root, 'root', 0, g.root, idx, null)
+    const market = g.kind === 'region' ? g.root : ''
+    const rootId = add(g.root, 'root', 0, g.root, idx, null, g.kind, market)
     let prevLayer: string[] = rootId ? [rootId] : []
     ;(g.rings || []).forEach((ring, ri) => {
       const ringIndex = ri + 1
       maxRing = Math.max(maxRing, ringIndex)
       const thisLayer: string[] = []
       ;(ring || []).forEach((label, wi) => {
-        const kind: NodeKind = blind.has(label) ? 'blind' : 'word'
+        const nodeKind: NodeKind = blind.has(label) ? 'blind' : 'word'
         const anchor = prevLayer.length ? prevLayer[wi % prevLayer.length] : rootId
-        const id = add(label, kind, ringIndex, g.root, idx, anchor)
+        const id = add(label, nodeKind, ringIndex, g.root, idx, anchor, g.kind, market)
         if (id && anchor) {
           thisLayer.push(id)
           edges.push({ from: anchor, to: id, ring: ringIndex, strength: Math.max(1, 4 - ringIndex) })
@@ -328,4 +341,20 @@ export function dashFor(strength: number): string {
   if (strength >= 3) return '8 3'
   if (strength === 2) return '5 6'
   return '2 9'
+}
+
+/** 图中所有市场(=region 根 label),稳定排序,供图例与配色。 */
+export function marketsOf(graph: Graph): string[] {
+  const set: string[] = []
+  for (const n of graph.nodes) {
+    if (n.groupKind === 'region' && n.market && !set.includes(n.market)) set.push(n.market)
+  }
+  return set
+}
+
+/** 市场 → HSL 色相(确定性,按市场在列表中的次序分配)。product 节点不取此色。 */
+export function marketColor(market: string, markets: string[]): string {
+  const i = Math.max(0, markets.indexOf(market))
+  const hue = (40 + i * 67) % 360
+  return `hsl(${hue} 70% 55%)`
 }

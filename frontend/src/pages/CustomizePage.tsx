@@ -185,7 +185,7 @@ function presetToAIData(roots: string[]): AIData {
       hidden: [POOL_HIDDEN[idx % POOL_HIDDEN.length], POOL_HIDDEN[(idx + 1) % POOL_HIDDEN.length]],
     }
     const rings = [m.refine, m.relate, m.hidden].filter((r) => r && r.length)
-    return { root, rings, blindspots: m.hidden || [] }
+    return { root, kind: 'product' as const, rings, blindspots: m.hidden || [] }
   })
   return { roots, groups }
 }
@@ -194,20 +194,49 @@ function presetToAIData(roots: string[]): AIData {
 const API_BASE = (import.meta.env.VITE_API_BASE as string) || ''
 
 /** 调后端 AI 分析;空结果或失败则抛错(调用方回退本地预设)。 */
-async function fetchAnalyze(sentence: string): Promise<AIData> {
-  const r = await fetch(API_BASE + '/api/analyze?q=' + encodeURIComponent(sentence))
+async function fetchAnalyze(sentence: string, region = ''): Promise<AIData> {
+  const r = await fetch(API_BASE + '/api/analyze?q=' + encodeURIComponent(sentence) + (region ? '&region=' + encodeURIComponent(region) : ''))
   if (!r.ok) throw new Error('analyze http ' + r.status)
   const d = await r.json()
   const groups: AIGroup[] = (Array.isArray(d.groups) ? d.groups : [])
     .filter((g: Partial<AIGroup>): g is AIGroup => !!g && typeof g.root === 'string' && !!g.root)
-    .map((g: AIGroup) => ({
+    .map((g: AIGroup & { country_codes?: string[] }) => ({
       root: g.root,
+      kind: g.kind === 'region' ? 'region' : 'product',
       rings: Array.isArray(g.rings) ? g.rings.filter((x) => Array.isArray(x)) : [],
       blindspots: Array.isArray(g.blindspots) ? g.blindspots : [],
+      countryCodes: Array.isArray(g.country_codes) ? g.country_codes : [],
     }))
   if (!groups.length) throw new Error('analyze empty')
   const roots: string[] = Array.isArray(d.roots) && d.roots.length ? d.roots : groups.map((g) => g.root)
   return { roots, groups }
+}
+
+interface ResolveResult {
+  region: string
+  source: 'explicit' | 'needs_completion'
+  suggestions: string[]
+  countryCodes: string[]
+}
+
+// 供后续任务(region 流程)使用
+export async function fetchResolveRegion(sentence: string, markets: string[]): Promise<ResolveResult> {
+  const r = await fetch(API_BASE + '/api/resolve_region?q=' + encodeURIComponent(sentence) + '&markets=' + encodeURIComponent(markets.join(',')))
+  if (!r.ok) throw new Error('resolve http ' + r.status)
+  const d = await r.json()
+  return {
+    region: d.region || '',
+    source: d.source === 'explicit' ? 'explicit' : 'needs_completion',
+    suggestions: Array.isArray(d.suggestions) ? d.suggestions : [],
+    countryCodes: Array.isArray(d.country_codes) ? d.country_codes : [],
+  }
+}
+
+export async function fetchRewrite(sentence: string, region: string): Promise<string> {
+  const r = await fetch(API_BASE + '/api/rewrite?q=' + encodeURIComponent(sentence) + '&region=' + encodeURIComponent(region))
+  if (!r.ok) throw new Error('rewrite http ' + r.status)
+  const d = await r.json()
+  return (d.sentence || sentence)
 }
 
 /* --------------------------------------------------------------- 字符散裂 */

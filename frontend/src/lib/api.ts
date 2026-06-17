@@ -37,8 +37,8 @@ export async function fetchDashboard(email: string): Promise<DashboardData> {
 }
 
 /** 创建/更新订阅:发送【完整句子列表】(换行拼接,form-urlencoded,CORS 简单请求)。后端返回 HTML 重定向,此处忽略 body。 */
-export async function subscribe(email: string, sentences: string[], region = ''): Promise<void> {
-  const body = new URLSearchParams({ email, sentences: sentences.join('\n'), region })
+export async function subscribe(email: string, sentences: string[], regions: string[] = []): Promise<void> {
+  const body = new URLSearchParams({ email, sentences: sentences.join('\n'), region: regions.join(',') })
   await fetch(API_BASE + '/subscribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
