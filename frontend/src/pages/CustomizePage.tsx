@@ -14,6 +14,7 @@ import { Header } from '../components/Header'
 import { fetchRequirements, subscribe } from '../lib/api'
 import {
   mergeAnalyses, buildGraph, layoutGraph, dashFor, marketsOf, marketColor,
+  newStreamAcc, parseStreamLine, accToAIData,
   type AIData, type AIGroup, type Graph, type GraphNode, type PlacedNode,
 } from '../lib/radar'
 
@@ -239,6 +240,38 @@ async function fetchRewrite(sentence: string, region: string): Promise<string> {
   return (d.sentence || sentence)
 }
 
+/** 流式分析:EventSource 收行 → 增量建 AIData,rAF 节流回调 onUpdate。返回最终 AIData。
+ *  断流/不支持且无任何数据 → reject(上层回退阻塞 fetchAnalyze)。 */
+function streamAnalyze(sentence: string, region: string, onUpdate: (d: AIData) => void): Promise<AIData> {
+  return new Promise((resolve, reject) => {
+    if (typeof EventSource === 'undefined') { reject(new Error('no EventSource')); return }
+    const acc = newStreamAcc()
+    const url = API_BASE + '/api/analyze/stream?q=' + encodeURIComponent(sentence) + (region ? '&region=' + encodeURIComponent(region) : '')
+    const es = new EventSource(url)
+    let settled = false
+    let raf = 0
+    let dirty = false
+    const flush = () => { raf = 0; if (dirty) { dirty = false; onUpdate(accToAIData(acc)) } }
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(flush) }
+    const finish = () => {
+      if (settled) return
+      settled = true
+      es.close()
+      if (raf) cancelAnimationFrame(raf)
+      onUpdate(accToAIData(acc))
+      resolve(accToAIData(acc))
+    }
+    es.addEventListener('line', (e) => {
+      if (parseStreamLine((e as MessageEvent).data, acc)) { dirty = true; schedule() }
+    })
+    es.addEventListener('done', finish)
+    es.onerror = () => {
+      if (acc.order.length) { finish() }                 // 已有数据 → 当完成
+      else if (!settled) { settled = true; es.close(); if (raf) cancelAnimationFrame(raf); reject(new Error('stream error')) }
+    }
+  })
+}
+
 /* --------------------------------------------------------------- 字符散裂 */
 
 /** 字符级散裂:碎纸阶段把整句拆成单字符 + 确定性散裂向量(精确错位)。 */
@@ -408,7 +441,8 @@ function NodeChip({ node, x, y, originX, originY, fontSize, dimmed, active, dela
       type="button"
       onMouseEnter={onEnter} onMouseLeave={onLeave} onFocus={onEnter} onBlur={onLeave}
       className="absolute z-10 inline-flex min-h-[44px] -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center gap-1.5 rounded-full px-3.5 leading-none whitespace-nowrap"
-      style={{ left: x, top: y, fontSize, fontFamily: isBlind ? 'var(--font-mono)' : 'var(--font-sans)', ...palette }}
+      style={{ left: x, top: y, fontSize, fontFamily: isBlind ? 'var(--font-mono)' : 'var(--font-sans)',
+        transition: reduced ? undefined : 'left 0.45s cubic-bezier(0.22,1,0.36,1), top 0.45s cubic-bezier(0.22,1,0.36,1)', ...palette }}
       initial={reduced || instant ? { opacity: 1, scale: 1, x: 0, y: 0 } : { opacity: 0, scale: 0.4, x: launchX, y: launchY }}
       animate={{ opacity: dimmed ? 0.16 : 1, scale: active ? 1.08 : 1, x: 0, y: 0,
         boxShadow: active ? (isRoot ? '0 0 0 4px rgba(79,179,158,.20)' : isBlind ? '0 0 0 4px rgba(180,121,31,.18)' : '0 0 0 4px rgba(255,255,255,.10)') : '0 0 0 0 transparent' }}
@@ -536,32 +570,51 @@ export function CustomizePage() {
 
   const markets = useMemo(() => (graph ? marketsOf(graph) : []), [graph])
 
-  /* 用确定的(句子, 地区集)跑分析 + 发射动画。多市场:每个市场各跑一次 analyze 再合并
-     → 产品根连到每个地区根(一对多),每个市场各自一簇市场情报。 */
+  /* 用确定的(句子, 地区集)跑分析。流式:LLM 边生成边按行推,前端逐节点增量长出
+     (出现由数据到达驱动,revealRing 恒 99,不再定时假发射)。多市场=逐 region 串行流式合并。 */
   const runAnalyze = useCallback((sentence: string, regions: string[]) => {
     clearTimers()
-    setAdding(sentence); setRevealRing(0)
-    const land = (data: AIData) => {
-      clearTimers()   // analyze 快速返回时,清掉待执行的 shred→clean 计时器,避免把 reveal/web 打回 clean
-      cacheRef.current.set(sentence, data)
-      setSentences((prev) => prev.includes(sentence) ? prev : [...prev, sentence])
-      setCacheVer((x) => x + 1)
-      setAdding(null)
-      const merged = buildGraph(mergeAnalyses([...sentences.map((s) => cacheRef.current.get(s)!), data].filter(Boolean) as AIData[]))
-      const K = Math.max(1, merged.maxRing)
-      if (reduced) { setRevealRing(99); setPhase('web'); return }
-      setPhase('reveal')
-      for (let k = 1; k <= K; k += 1) timers.current.push(window.setTimeout(() => setRevealRing(k), 250 + (k - 1) * 700))
-      timers.current.push(window.setTimeout(() => { setRevealRing(99); setPhase('web') }, 250 + K * 700))
-    }
+    setAdding(sentence); setRevealRing(99)
     const rs = regions.length ? regions : ['']
-    Promise.all(rs.map((rg) => fetchAnalyze(sentence, rg)))
-      .then((datas) => land(mergeAnalyses(datas)))
-      .catch(() => land(presetToAIData(cleanRoots(segment(sentence)))))
-    if (reduced) { setPhase('clean'); return }
+    const done: AIData[] = []
+    const commit = (partial: AIData | null) => {
+      const all = (partial ? [...done, partial] : [...done]).filter(Boolean) as AIData[]
+      if (!all.length) return
+      cacheRef.current.set(sentence, mergeAnalyses(all))
+      setSentences((prev) => (prev.includes(sentence) ? prev : [...prev, sentence]))
+      setCacheVer((x) => x + 1)
+    }
+
+    // reduced-motion:阻塞分析直接成图,不做流式
+    if (reduced) {
+      setPhase('clean')
+      ;(async () => {
+        for (const rg of rs) {
+          try { done.push(await fetchAnalyze(sentence, rg)) }
+          catch { done.push(presetToAIData(cleanRoots(segment(sentence)))) }
+        }
+        commit(null); setAdding(null); setPhase('web')
+      })()
+      return
+    }
+
+    // 流式:碎纸短动画 → 逐 region 流式逐节点长出
     setPhase('shred')
-    timers.current.push(window.setTimeout(() => setPhase('clean'), 1300))
-  }, [sentences, reduced, clearTimers])
+    timers.current.push(window.setTimeout(() => setPhase('clean'), 600))
+    ;(async () => {
+      for (const rg of rs) {
+        try {
+          const finalD = await streamAnalyze(sentence, rg, (partial) => { clearTimers(); setPhase('reveal'); commit(partial) })
+          done.push(finalD)
+        } catch {
+          try { done.push(await fetchAnalyze(sentence, rg)) }
+          catch { done.push(presetToAIData(cleanRoots(segment(sentence)))) }
+        }
+        commit(null)
+      }
+      setAdding(null); setRevealRing(99); setPhase('web')
+    })()
+  }, [reduced, clearTimers])
 
   /* 新增一句需求:先解析地区 */
   const addSentence = useCallback(async (raw: string) => {
@@ -675,7 +728,8 @@ export function CustomizePage() {
     vpCleanup.current = () => { ro.disconnect(); el.removeEventListener('wheel', onWheel) }
   }, [zoomAround])
   // 增删句(图尺寸变化)且视口已挂载时重适应
-  useEffect(() => { fitViewRef.current() }, [stageW, stageH])
+  // 画布尺寸变(增删句 / 流式生长)→ 带过渡地重适应,使缩放随雷达生长平滑变化
+  useEffect(() => { fitViewRef.current(true) }, [stageW, stageH])
   const onPanDown = (e: ReactPointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) return   // 点节点/按钮不触发平移
     setSmooth(false)                                          // 平移即时跟手,不要过渡
