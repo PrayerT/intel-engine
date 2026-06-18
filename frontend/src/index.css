@@ -27,6 +27,51 @@
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
 
+/* ===== 分析页深色重设计 token · 材质景深 × 克制辉光 =====
+ * 见 docs/分析页重设计-DESIGN.md。经 var() 内联消费,不生成 Tailwind 工具类。 */
+:root {
+  /* Elevation · Surface 色阶(层级靠色差,不靠线) */
+  --surface-0: #0B1A17;               /* = night,页面基底 */
+  --surface-1: #0D1E1A;               /* 左栏面板(略亮一档,成独立面) */
+  --surface-2: #112318;               /* 需求卡 / 图例 / 扩展节点底 */
+  --surface-3: #172C21;               /* hover 浮起 */
+  --surface-radar: #080F0D;           /* 雷达视口(沉入幕布) */
+  --surface-glass: rgba(13,30,26,.80);/* 缩放控制条 */
+
+  /* Border */
+  --border-subtle: rgba(255,255,255,.05);
+  --border-default: rgba(255,255,255,.09);
+  --border-lift: rgba(255,255,255,.15);
+  --border-brand: rgba(79,179,158,.22);
+  --border-brand-hi: rgba(79,179,158,.50);
+  --border-inset: rgba(255,255,255,.10);
+
+  /* Shadow(染 night 色相,禁纯黑) */
+  --shadow-1: 0 1px 3px rgba(6,18,15,.40), 0 1px 2px rgba(6,18,15,.25);
+  --shadow-2: 0 4px 12px rgba(6,18,15,.55), 0 2px 4px rgba(6,18,15,.30);
+  --shadow-3: 0 12px 32px rgba(6,18,15,.70), 0 4px 8px rgba(6,18,15,.45);
+
+  /* Viridian 辉光 */
+  --glow-root: 0 0 0 1px rgba(79,179,158,.50), 0 0 12px 2px rgba(79,179,158,.22), 0 0 28px 6px rgba(23,107,92,.12);
+  --glow-root-hover: 0 0 0 1px rgba(79,179,158,.70), 0 0 20px 4px rgba(79,179,158,.30), 0 0 40px 10px rgba(23,107,92,.16);
+  --glow-node-hover: 0 0 0 1px rgba(79,179,158,.40), 0 0 14px 2px rgba(79,179,158,.20), 0 4px 12px rgba(6,18,15,.60);
+  --glow-blind-idle: 0 0 0 1px rgba(180,121,31,.40), 0 0 10px 2px rgba(180,121,31,.14);
+  --glow-blind-pulse: 0 0 0 1px rgba(180,121,31,.58), 0 0 16px 4px rgba(180,121,31,.22);
+  --glow-brand-btn: inset 0 1px 0 rgba(255,255,255,.10), 0 0 18px rgba(23,107,92,.40);
+
+  /* 圆角刻度(六档) */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+
+  /* 语义文字色 */
+  --text-primary: rgba(245,245,247,.92);
+  --text-secondary: rgba(245,245,247,.55);
+  --text-tertiary: rgba(245,245,247,.30);
+}
+
 html { scroll-behavior: smooth; }
 /* 桌面鼠标设备:整屏翻页吸附;移动端自由滚动,避免长内容被锁住 */
 @media (min-width: 1024px) and (pointer: fine) {
@@ -51,6 +96,55 @@ body {
   100% { box-shadow: 0 0 0 0 rgba(23,107,92,0); }
 }
 .pulse-dot { animation: pulsering 2.4s infinite; }
+
+/* 步骤条当前步骤脉冲点(仅 box-shadow,不移动) */
+@keyframes step-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(79,179,158,.55); opacity: 1; }
+  50%      { box-shadow: 0 0 0 5px rgba(79,179,158,0);  opacity: .8; }
+}
+.step-pulse { animation: step-pulse 2.2s ease-in-out infinite; }
+
+/* 盲点节点呼吸(仅 box-shadow;hover 时由内联 onMouseEnter 不便控,改用 :hover 暂停) */
+@keyframes blind-pulse {
+  0%, 100% { box-shadow: var(--glow-blind-idle); }
+  50%      { box-shadow: var(--glow-blind-pulse); }
+}
+.blind-pulse { animation: blind-pulse 3s ease-in-out infinite; }
+.blind-pulse:hover { animation-play-state: paused; }
+
+/* 输入字段:内凹 + focus 柔光环 */
+.intel-field {
+  background: var(--surface-2);
+  border: 1px solid var(--border-default);
+  box-shadow: inset 0 1px 3px rgba(6,18,15,.45), inset 0 -1px 0 rgba(255,255,255,.04);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.intel-field::placeholder { color: var(--text-tertiary); }
+.intel-field:focus, .intel-field:focus-within {
+  border-color: var(--color-brandd);
+  box-shadow: inset 0 1px 3px rgba(6,18,15,.45), 0 0 0 3px rgba(79,179,158,.12);
+}
+
+/* 首屏 hero 输入(更强环境投影) */
+.intel-field-hero {
+  background: var(--surface-2);
+  border: 1px solid var(--border-default);
+  box-shadow: 0 8px 40px rgba(6,18,15,.45), inset 0 1px 0 var(--border-inset);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.intel-field-hero:focus-within {
+  border-color: var(--color-brandd);
+  box-shadow: 0 8px 40px rgba(6,18,15,.45), 0 0 0 3px rgba(79,179,158,.12), inset 0 1px 0 var(--border-inset);
+}
+
+/* 需求卡删除键(hover 才显语义红) */
+.del-btn { color: var(--text-tertiary); transition: color .15s ease, background .15s ease, opacity .15s ease; }
+.del-btn:hover { color: #F87171; background: rgba(248,113,113,.10); }
+
+/* 幽灵按钮(重新开始) */
+.ghost-btn { background: transparent; border: 1px solid var(--border-default); color: var(--text-secondary); transition: border-color .18s ease, color .18s ease, background .18s ease; }
+.ghost-btn:hover { border-color: var(--border-brand); color: var(--text-primary); background: rgba(255,255,255,.03); }
+.ghost-btn:hover .ghost-ico { color: var(--color-brandd); }
 
 /* 入场 rise(苹果缓动) */
 @keyframes risein {

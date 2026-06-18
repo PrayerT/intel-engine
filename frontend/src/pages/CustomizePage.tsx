@@ -4,11 +4,10 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
-import { ArrowRight, FloppyDisk, ArrowCounterClockwise } from '@phosphor-icons/react'
+import { ArrowRight, FloppyDisk, ArrowCounterClockwise, X } from '@phosphor-icons/react'
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 import { Header } from '../components/Header'
 import { fetchRequirements, subscribe } from '../lib/api'
@@ -33,6 +32,13 @@ import {
  * ==========================================================================*/
 
 type Phase = 'idle' | 'shred' | 'clean' | 'reveal' | 'web'
+
+/** 步骤条:阶段顺序 / 短标签 / 底部进度轨道百分比。 */
+const PHASE_ORDER: ReadonlyArray<Phase> = ['idle', 'shred', 'clean', 'reveal', 'web']
+const STEP_SHORT: Record<Phase, string> = {
+  idle: '00 等待', shred: '01 分词', clean: '02 清洗', reveal: '03 发射', web: '04 成网',
+}
+const PROGRESS_PCT: Record<Phase, number> = { idle: 0, shred: 20, clean: 45, reveal: 70, web: 100 }
 
 /* ----------------------------------------------------------------- 静态数据 */
 
@@ -424,31 +430,46 @@ function NodeChip({ node, x, y, originX, originY, fontSize, dimmed, active, dela
 }) {
   const isRoot = node.kind === 'root'
   const isBlind = node.kind === 'blind'
-  const basePalette: CSSProperties = isRoot
-    ? { color: '#06120F', background: 'var(--color-brandd)', border: '1px solid var(--color-brandd)', fontWeight: 600 }
-    : isBlind
-      ? { color: 'var(--color-amber)', background: 'rgba(180,121,31,.10)', border: '1px solid rgba(180,121,31,.45)', fontWeight: 500 }
-      : { color: 'rgba(255,255,255,.92)', background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.16)', fontWeight: 500 }
-  const palette: CSSProperties = tint
-    ? (isRoot
-        ? { color: '#06120F', background: tint, border: `1px solid ${tint}`, fontWeight: 600 }
-        : { color: '#fff', background: 'rgba(255,255,255,.06)', border: `1px solid ${tint}`, fontWeight: 500 })
-    : basePalette
+  const isRegion = node.groupKind === 'region' && !!tint
+
+  // 各类观感(几何不变:padding px-3.5 / min-h-44 / 字号 fontSize / 盲点圆点 全保留)
+  let bg: string, border: string, color: string, weight: number
+  if (isRoot) {
+    bg = isRegion ? (tint as string) : 'linear-gradient(135deg, var(--color-brandh), var(--color-brand))'
+    border = `1px solid ${isRegion ? (tint as string) : 'var(--border-brand-hi)'}`
+    color = 'rgba(6,18,15,.95)'; weight = 700
+  } else if (isBlind) {
+    bg = 'rgba(180,121,31,.10)'; border = '1px solid rgba(180,121,31,.42)'; color = '#D4A855'; weight = 500
+  } else if (isRegion) {
+    bg = 'var(--surface-2)'; border = `1.5px solid ${tint}`; color = 'var(--text-primary)'; weight = 500
+  } else {
+    bg = 'var(--surface-2)'; border = '1px solid var(--border-default)'; color = 'var(--text-primary)'; weight = 500
+  }
+
+  // 辉光:root/word/region 由 active(hover/focus)驱动;blind 用 CSS .blind-pulse 呼吸,motion 不接管其 boxShadow。
+  let idleGlow: string | undefined
+  let activeGlow: string | undefined
+  if (isRoot && !isRegion) { idleGlow = 'var(--glow-root)'; activeGlow = 'var(--glow-root-hover)' }
+  else if (isRoot && isRegion) { idleGlow = `0 0 0 1px ${tint}, var(--shadow-2)`; activeGlow = `0 0 0 1px ${tint}, 0 0 16px 3px rgba(6,18,15,.6)` }
+  else if (isRegion) { idleGlow = '0 2px 8px rgba(6,18,15,.55)'; activeGlow = `0 0 0 1px ${tint}, 0 0 14px 2px rgba(6,18,15,.6)` }
+  else if (!isBlind) { idleGlow = 'var(--shadow-1)'; activeGlow = 'var(--glow-node-hover)' }
+  // isBlind: idleGlow/activeGlow 保持 undefined → CSS .blind-pulse 控制
+
   const launchX = isRoot ? 0 : originX - x
   const launchY = isRoot ? 0 : originY - y
   return (
     <motion.button
       type="button"
       onMouseEnter={onEnter} onMouseLeave={onLeave} onFocus={onEnter} onBlur={onLeave}
-      className="absolute z-10 inline-flex min-h-[44px] -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center gap-1.5 rounded-full px-3.5 leading-none whitespace-nowrap"
-      style={{ left: x, top: y, fontSize, fontFamily: isBlind ? 'var(--font-mono)' : 'var(--font-sans)',
-        transition: reduced ? undefined : 'left 0.45s cubic-bezier(0.22,1,0.36,1), top 0.45s cubic-bezier(0.22,1,0.36,1)', ...palette }}
+      className={`absolute z-10 inline-flex min-h-[44px] -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center gap-1.5 rounded-full px-3.5 leading-none whitespace-nowrap${isBlind ? ' blind-pulse' : ''}`}
+      style={{ left: x, top: y, fontSize, fontFamily: isBlind ? 'var(--font-mono)' : 'var(--font-sans)', fontWeight: weight, background: bg, border, color,
+        transition: reduced ? undefined : 'left 0.45s cubic-bezier(0.22,1,0.36,1), top 0.45s cubic-bezier(0.22,1,0.36,1)' }}
       initial={reduced || instant ? { opacity: 1, scale: 1, x: 0, y: 0 } : { opacity: 0, scale: 0.4, x: launchX, y: launchY }}
       animate={{ opacity: dimmed ? 0.16 : 1, scale: active ? 1.08 : 1, x: 0, y: 0,
-        boxShadow: active ? (isRoot ? '0 0 0 4px rgba(79,179,158,.20)' : isBlind ? '0 0 0 4px rgba(180,121,31,.18)' : '0 0 0 4px rgba(255,255,255,.10)') : '0 0 0 0 transparent' }}
+        ...(isBlind ? {} : { boxShadow: active ? (activeGlow as string) : (idleGlow as string) }) }}
       transition={reduced || instant ? { duration: 0 } : { duration: 0.6, ease: [0.16, 1, 0.3, 1], delay, opacity: { duration: 0.4, delay } }}
     >
-      {isBlind && <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: tint || 'var(--color-amber)' }} aria-hidden />}
+      {isBlind && <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: '#B4791F', boxShadow: '0 0 4px rgba(180,121,31,.55)' }} aria-hidden />}
       {node.label}
     </motion.button>
   )
@@ -762,14 +783,8 @@ export function CustomizePage() {
     return set
   }, [focus, graph])
 
-  /* 步骤指示标签 */
-  const stepLabel: Record<Phase, string> = {
-    idle: '00 · 等待需求输入',
-    shred: '01 · 分词拆解',
-    clean: '02 · 清洗停用词',
-    reveal: '03 · 逐圈发射',
-    web: '04 · 关键词情报网络',
-  }
+  /* 当前步骤序号(步骤条三态判定) */
+  const curStep = PHASE_ORDER.indexOf(phase)
 
   /* 叙事块分组:idle / shred·clean / graph */
   const block: 'idle' | 'shred' | 'graph' =
@@ -793,32 +808,66 @@ export function CustomizePage() {
   // 登录前置:未登录不渲染分析页(useEffect 已重定向到 /login),避免闪一帧
   if (!email) return null
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-night" style={{ color: '#fff' }}>
+    <div
+      className="flex h-[100dvh] flex-col overflow-hidden"
+      style={{
+        color: 'var(--text-primary)',
+        background:
+          'var(--surface-0) radial-gradient(ellipse 75% 45% at 50% -5%, rgba(23,107,92,.07) 0%, transparent 65%) no-repeat',
+      }}
+    >
       <Header />
 
       <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* 顶部步骤指示条(情报终端 HUD) */}
-        <div className="w-full border-b" style={{ borderColor: 'rgba(255,255,255,.08)' }}>
-          <div className="mx-auto flex w-full max-w-[1120px] items-center gap-2.5 px-6 py-3">
-            <span className="h-1.5 w-1.5 rounded-full bg-brandd pulse-dot" />
-            <span
-              className="font-mono text-[11px] tracking-[0.14em]"
-              style={{ color: 'rgba(255,255,255,.5)' }}
-            >
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.span
-                  key={phase}
-                  className="inline-block"
-                  initial={reduced ? false : { opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={reduced ? undefined : { opacity: 0, y: -4 }}
-                  transition={{ duration: 0.3 }}
-                >
-                  {stepLabel[phase]}
-                </motion.span>
-              </AnimatePresence>
-            </span>
+        {/* 顶部步骤条(情报终端进度面包屑) */}
+        <div
+          className="relative w-full overflow-hidden"
+          style={{ background: 'rgba(11,26,23,.80)', borderBottom: '1px solid rgba(23,107,92,.10)' }}
+        >
+          <div className="mx-auto flex w-full max-w-[1120px] items-center gap-1.5 px-6 py-3">
+            {PHASE_ORDER.map((p, i) => {
+              const state = i === curStep ? 'cur' : i < curStep ? 'done' : 'todo'
+              const dotColor = state === 'todo' ? 'var(--color-muted)' : 'var(--color-brandd)'
+              const dotOpacity = state === 'cur' ? 1 : state === 'done' ? 0.65 : 0.45
+              const txtColor =
+                state === 'cur' ? 'var(--text-primary)' : state === 'done' ? 'var(--color-brandd)' : 'var(--text-tertiary)'
+              return (
+                <span key={p} className="flex items-center gap-1.5">
+                  {i > 0 && (
+                    <span className="select-none font-mono text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
+                      ›
+                    </span>
+                  )}
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full${state === 'cur' ? ' step-pulse' : ''}`}
+                      style={{ background: dotColor, opacity: dotOpacity }}
+                    />
+                    <span
+                      className="font-mono text-[11px] tracking-[0.08em] transition-colors duration-300"
+                      style={{ color: txtColor }}
+                    >
+                      {STEP_SHORT[p]}
+                    </span>
+                  </span>
+                </span>
+              )
+            })}
+            {graph && (
+              <span className="ml-auto font-mono text-[10px] tracking-[0.04em]" style={{ color: 'var(--text-tertiary)' }}>
+                {graph.nodes.length} 节点{markets.length ? ` · ${markets.length} 市场` : ''}
+              </span>
+            )}
           </div>
+          {/* 底部进度轨道 */}
+          <div
+            className="pointer-events-none absolute bottom-0 left-0 h-0.5"
+            style={{
+              width: `${PROGRESS_PCT[phase]}%`,
+              background: 'linear-gradient(90deg, var(--color-brand) 0%, var(--color-brandd) 60%, rgba(79,179,158,0) 100%)',
+              transition: 'width .6s cubic-bezier(.16,1,.3,1)',
+            }}
+          />
         </div>
 
         {/* ============ 三大叙事块统一交叉淡入淡出 ============ */}
@@ -850,14 +899,7 @@ export function CustomizePage() {
                 </p>
 
                 <form onSubmit={(e) => { e.preventDefault(); addSentence(kw) }} className="relative mx-auto flex items-center gap-2">
-                  <div
-                    className="flex min-h-[56px] flex-1 items-center gap-2.5 rounded-full px-5 transition-all"
-                    style={{
-                      background: 'rgba(255,255,255,.06)',
-                      border: '1px solid rgba(255,255,255,.16)',
-                      boxShadow: '0 8px 40px rgba(0,0,0,.35)',
-                    }}
-                  >
+                  <div className="intel-field-hero flex min-h-[56px] flex-1 items-center gap-2.5 rounded-full px-5">
                     <span className="select-none font-mono text-[13px] text-brandd" aria-hidden>
                       &gt;_
                     </span>
@@ -868,7 +910,7 @@ export function CustomizePage() {
                       placeholder={SAMPLES[0]}
                       aria-label="输入你的外贸需求"
                       className="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-[rgba(255,255,255,.34)] sm:text-[17px]"
-                      style={{ color: '#fff' }}
+                      style={{ color: 'var(--text-primary)', caretColor: 'var(--color-brandd)' }}
                     />
                   </div>
                   <AnimatePresence>
@@ -877,12 +919,12 @@ export function CustomizePage() {
                         type="submit"
                         aria-label="确认,开始拆解"
                         className="flex h-[56px] w-[56px] shrink-0 cursor-pointer items-center justify-center rounded-full"
-                        style={{ background: 'var(--color-brand)', color: '#fff' }}
+                        style={{ background: 'linear-gradient(160deg, var(--color-brandh), var(--color-brand))', color: 'rgba(6,18,15,.95)', boxShadow: 'var(--glow-brand-btn)' }}
                         initial={{ opacity: 0, scale: 0.6, width: 0 }}
                         animate={{ opacity: 1, scale: 1, width: 56 }}
                         exit={{ opacity: 0, scale: 0.6, width: 0 }}
                         transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-                        whileHover={{ background: '#2E8F7C' }}
+                        whileHover={{ y: -1 }}
                         whileTap={{ y: 1 }}
                       >
                         <ArrowRight size={20} weight="bold" />
@@ -945,63 +987,78 @@ export function CustomizePage() {
               exit={reduced ? { opacity: 0 } : { opacity: 0 }}
               transition={crossfade}
             >
-              {/* 左栏:需求列表 + 操作(一屏内;列表过多则自身滚动) */}
-              <aside className="flex w-[300px] shrink-0 flex-col gap-2.5 pt-2">
-                <div className="font-mono text-[11px] tracking-[0.2em]" style={{ color: 'rgba(255,255,255,.42)' }}>
-                  我的需求 · {sentences.length} 条
+              {/* 左栏:独立浮起面板(需求列表 + 操作;列表过多则自身滚动) */}
+              <aside className="flex w-[300px] shrink-0 flex-col gap-3 overflow-hidden rounded-[14px] p-4"
+                style={{ background: 'var(--surface-1)', border: '1px solid var(--border-default)', boxShadow: 'var(--shadow-2)' }}>
+                <div className="flex items-center gap-2">
+                  <span className="font-disp text-[17px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>我的需求</span>
+                  <span className="inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px] font-medium"
+                    style={{ background: 'rgba(23,107,92,.18)', border: '1px solid var(--border-brand)', color: 'var(--color-brandd)' }}>
+                    {sentences.length} 条
+                  </span>
                 </div>
-                <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-1">
+                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
                   {sentences.map((s) => (
-                    <div key={s} className="flex shrink-0 items-center justify-between gap-2 rounded-[10px] px-3 py-2"
-                      style={{ background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.1)' }}>
-                      <span className="text-[13px] leading-snug" style={{ color: 'rgba(255,255,255,.85)' }}>{s}</span>
+                    <motion.div key={s} className="group relative shrink-0 overflow-hidden rounded-[10px] py-3 pl-4 pr-9"
+                      style={{ background: 'var(--surface-2)', border: '1px solid var(--border-default)', boxShadow: 'var(--shadow-1), inset 0 1px 0 var(--border-inset)' }}
+                      initial={reduced ? false : { opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }}
+                      transition={{ duration: 0.32, ease: [0.25, 0.46, 0.45, 0.94] }}>
+                      <span className="pointer-events-none absolute bottom-[12%] left-0 top-[12%] w-0.5 rounded-r" aria-hidden
+                        style={{ background: 'linear-gradient(180deg, transparent, var(--color-brandd) 28%, var(--color-brandd) 72%, transparent)', opacity: 0.65 }} />
+                      <span className="block text-[13px] leading-relaxed" style={{ color: 'var(--text-primary)' }}>{s}</span>
                       <button type="button" onClick={() => deleteSentence(s)} aria-label="删除这条需求"
-                        className="flex h-9 w-9 shrink-0 items-center justify-center text-[14px] cursor-pointer" style={{ color: 'rgba(255,255,255,.4)' }}>🗑</button>
-                    </div>
+                        className="del-btn absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-[6px] cursor-pointer opacity-50 group-hover:opacity-100">
+                        <X size={14} weight="bold" />
+                      </button>
+                    </motion.div>
                   ))}
                 </div>
                 <form onSubmit={(e) => { e.preventDefault(); addSentence(kw) }} className="flex items-center gap-2">
                   <input value={kw} onChange={(e) => setKw(e.target.value)} placeholder="再加一句需求…"
-                    className="min-w-0 flex-1 rounded-full px-4 py-2.5 text-[14px] outline-none"
-                    style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.16)', color: '#fff' }} />
-                  <button type="submit" disabled={!kw.trim()} aria-label="添加" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[16px] font-medium disabled:opacity-40"
-                    style={{ background: 'var(--color-brand)', color: '#fff' }}>＋</button>
+                    className="intel-field min-w-0 flex-1 rounded-full px-4 py-2.5 text-[14px] outline-none"
+                    style={{ color: 'var(--text-primary)', caretColor: 'var(--color-brandd)' }} />
+                  <button type="submit" disabled={!kw.trim()} aria-label="添加"
+                    className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-[18px] leading-none transition-transform hover:-translate-y-px active:translate-y-0 disabled:opacity-40"
+                    style={{ background: 'linear-gradient(160deg, var(--color-brandh), var(--color-brand))', color: 'rgba(6,18,15,.95)', boxShadow: 'var(--glow-brand-btn)' }}>＋</button>
                 </form>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10.5px]" style={{ color: 'rgba(255,255,255,.5)' }}>
-                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--color-brandd)' }} /> 产品根</span>
-                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: 'rgba(255,255,255,.5)' }} /> 扩展</span>
-                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--color-amber)' }} /> 盲点</span>
-                  {markets.map((m) => (
-                    <span key={m} className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: marketColor(m, markets) }} /> {m}</span>
-                  ))}
+                <div className="rounded-[10px] p-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
+                  <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.16em]" style={{ color: 'var(--text-tertiary)' }}>节点图例</div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: 'var(--color-brandd)', boxShadow: '0 0 5px rgba(79,179,158,.45)' }} /> 产品根</span>
+                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ border: '1.5px solid rgba(245,245,247,.45)' }} /> 扩展</span>
+                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: 'rgba(180,121,31,.25)', border: '1.5px solid var(--color-amber)', boxShadow: '0 0 4px rgba(180,121,31,.35)' }} /> 盲点</span>
+                    {markets.map((m) => (
+                      <span key={m} className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: marketColor(m, markets) }} /> {m}</span>
+                    ))}
+                  </div>
                 </div>
-                <div className="flex flex-col gap-2 pt-0.5">
+                <div className="flex flex-col gap-2">
                   <button type="button" onClick={save} disabled={busy || !sentences.length}
-                    className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-full px-5 font-medium transition-colors disabled:opacity-60"
-                    style={{ background: 'var(--color-brand)', color: '#fff' }}>
+                    className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-[10px] px-5 text-[14px] font-semibold transition-all hover:-translate-y-px active:translate-y-0 disabled:opacity-40"
+                    style={{ background: 'linear-gradient(160deg, var(--color-brandh), var(--color-brand))', border: '1px solid rgba(79,179,158,.30)', color: 'rgba(6,18,15,.95)', boxShadow: 'var(--glow-brand-btn)' }}>
                     <FloppyDisk size={17} weight="bold" />
                     {busy ? '保存中…' : '保存我的雷达 →'}
                   </button>
                   <button type="button"
                     onClick={() => { clearTimers(); setSentences([]); cacheRef.current.clear(); setCacheVer((v) => v + 1); prevIdsRef.current = new Set(); setRevealRing(0); setPhase('idle') }}
-                    className="inline-flex cursor-pointer items-center justify-center gap-1.5 py-1 text-[13px]" style={{ color: 'rgba(255,255,255,.55)' }}>
-                    <ArrowCounterClockwise size={14} weight="bold" /> 重新开始
+                    className="ghost-btn inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-[10px] text-[14px] font-medium">
+                    <ArrowCounterClockwise className="ghost-ico" size={14} weight="bold" style={{ color: 'var(--text-tertiary)' }} /> 重新开始
                   </button>
                 </div>
               </aside>
 
               {/* 右栏:雷达(标题浮层 + 可缩放视口 + 控制条) */}
               <div className="relative min-h-0 flex-1">
-                <div className="pointer-events-none absolute inset-x-0 top-1 z-10 text-center font-mono text-[10.5px] tracking-[0.18em]" style={{ color: 'rgba(255,255,255,.4)' }}>
+                <div className="pointer-events-none absolute inset-x-0 top-2 z-10 text-center font-mono text-[10.5px] tracking-[0.18em]" style={{ color: 'var(--text-tertiary)' }}>
                   {phase === 'reveal' ? 'NET · 逐圈发射 · 生长中' : 'NET · 关键词情报网络'} · <span style={{ color: 'var(--color-brandd)' }}>绿根词</span> / 白扩展 / <span style={{ color: 'var(--color-amber)' }}>琥珀盲点</span>
                 </div>
                 {markets.length > 0 && (
-                  <div className="pointer-events-none absolute inset-x-0 top-6 z-10 flex flex-wrap items-center justify-center gap-2 px-4">
+                  <div className="pointer-events-none absolute inset-x-0 top-7 z-10 flex flex-wrap items-center justify-center gap-2 px-4">
                     {markets.map((m) => {
                       const c = marketColor(m, markets)
                       return (
                         <span key={m} className="rounded-full px-2.5 py-1 font-mono text-[10.5px]"
-                          style={{ background: 'rgba(255,255,255,.06)', border: `1px solid ${c}`, color: '#fff' }}>
+                          style={{ background: 'rgba(8,15,13,.72)', border: `1px solid ${c}`, color: 'var(--text-primary)', boxShadow: '0 2px 8px rgba(6,18,15,.45)' }}>
                           <span className="mr-1 inline-block h-2 w-2 rounded-full align-middle" style={{ background: c }} />{m}
                         </span>
                       )
@@ -1009,16 +1066,28 @@ export function CustomizePage() {
                   </div>
                 )}
 
-                {/* 可缩放/平移视口(填满右栏) */}
+                {/* 可缩放/平移视口(填满右栏;沉入式深底 + 氛围层) */}
                 <div
                   ref={setViewportRef}
                   className="absolute inset-0 overflow-hidden rounded-[14px]"
-                  style={{ touchAction: 'none', cursor: 'grab', border: '1px solid rgba(255,255,255,.06)' }}
+                  style={{
+                    touchAction: 'none', cursor: 'grab',
+                    background: 'var(--surface-radar)',
+                    border: '1px solid var(--border-subtle)',
+                    boxShadow: 'var(--shadow-3), inset 0 1px 0 var(--border-inset), inset 0 0 1px rgba(79,179,158,.06)',
+                  }}
                   onPointerDown={onPanDown}
                   onPointerMove={onPanMove}
                   onPointerUp={onPanUp}
                   onPointerLeave={onPanUp}
                 >
+                {/* 氛围层(视口固定,不随平移;纯 CSS 背景,不含 filter) */}
+                <div className="pointer-events-none absolute inset-0" aria-hidden
+                  style={{ background: 'radial-gradient(ellipse 55% 55% at 50% 50%, rgba(23,107,92,.07) 0%, rgba(23,107,92,.03) 35%, transparent 65%)' }} />
+                <div className="pointer-events-none absolute inset-0" aria-hidden
+                  style={{ background: 'radial-gradient(ellipse 88% 88% at 50% 50%, transparent 38%, rgba(5,10,9,.60) 100%)' }} />
+                <div className="pointer-events-none absolute left-1/2 top-0 h-px -translate-x-1/2" aria-hidden
+                  style={{ width: '55%', background: 'linear-gradient(90deg, transparent, rgba(79,179,158,.18) 50%, transparent)' }} />
                 <div
                   ref={stageRef}
                   className="absolute left-0 top-0"
@@ -1054,34 +1123,49 @@ export function CustomizePage() {
                         markerHeight="6"
                         orient="auto-start-reverse"
                       >
-                        <path d="M0,1 L9,5 L0,9" fill="none" stroke="rgba(255,255,255,.2)" strokeWidth="1.5" />
+                        <path d="M0,1 L9,5 L0,9" fill="none" stroke="rgba(79,179,158,.4)" strokeWidth="1.5" />
                       </marker>
+                      {/* 声呐环柔散滤镜(仅挂静态 rings 组,绝不挂节点) */}
+                      <filter id="ring-glow" x="-8%" y="-8%" width="116%" height="116%">
+                        <feGaussianBlur in="SourceGraphic" stdDeviation="0.8" result="b" />
+                        <feComposite in="SourceGraphic" in2="b" operator="over" />
+                      </filter>
                     </defs>
 
-                    {/* 同心定位环 + 准星(情报终端感) */}
-                    <circle cx={cx} cy={cy} r={radius} fill="none" stroke="rgba(255,255,255,.06)" strokeWidth={1} />
-                    <circle cx={cx} cy={cy} r={radius * 0.6} fill="none" stroke="rgba(255,255,255,.05)" strokeWidth={1} />
-                    <line x1={cx - radius} y1={cy} x2={cx + radius} y2={cy} stroke="rgba(255,255,255,.04)" strokeWidth={1} />
-                    <line x1={cx} y1={cy - radius} x2={cx} y2={cy + radius} stroke="rgba(255,255,255,.04)" strokeWidth={1} />
+                    {/* Viridian 声呐环(由内向外 opacity 衰减)+ 准星 */}
+                    <g filter="url(#ring-glow)">
+                      <circle cx={cx} cy={cy} r={radius} fill="none" stroke="#2E8F7C" strokeWidth={0.6} opacity={0.04} />
+                      <circle cx={cx} cy={cy} r={radius * 0.78} fill="none" stroke="#2E8F7C" strokeWidth={0.8} opacity={0.07} />
+                      <circle cx={cx} cy={cy} r={radius * 0.56} fill="none" stroke="#2E8F7C" strokeWidth={1} opacity={0.12} />
+                      <circle cx={cx} cy={cy} r={radius * 0.34} fill="none" stroke="#2E8F7C" strokeWidth={1} opacity={0.22} />
+                      <line x1={cx - radius} y1={cy} x2={cx + radius} y2={cy} stroke="rgba(46,143,124,.05)" strokeWidth={0.6} strokeDasharray="3 9" />
+                      <line x1={cx} y1={cy - radius} x2={cx} y2={cy + radius} stroke="rgba(46,143,124,.05)" strokeWidth={0.6} strokeDasharray="3 9" />
+                    </g>
 
-                    {/* 边层 */}
+                    {/* 边层:双层叠加(粗辉散底 + 细实线),Viridian 配色 */}
                     {(graph?.edges || []).map((e, i) => {
                       if (!visibleIds.has(e.from) || !visibleIds.has(e.to)) return null
                       const a = posById.get(e.from); const b = posById.get(e.to)
                       if (!a || !b) return null
                       const involved = !neighborIds || (neighborIds.has(e.from) && neighborIds.has(e.to))
                       const lit = !!focus && involved
-                      const opacity = neighborIds ? (involved ? 0.92 : 0.05) : 0.32 + e.strength * 0.08
+                      const opacity = neighborIds ? (involved ? 1 : 0.05) : 0.55 + e.strength * 0.06
                       const dx = b.x - a.x, dy = b.y - a.y; const len = Math.hypot(dx, dy) || 1; const pad = 30
                       const x1 = a.x + (dx / len) * pad, y1 = a.y + (dy / len) * pad
                       const x2 = b.x - (dx / len) * pad, y2 = b.y - (dy / len) * pad
+                      const dash = dashFor(e.strength)
                       return (
-                        <line key={`${e.from}->${e.to}-${i}`} x1={x1} y1={y1} x2={x2} y2={y2}
-                          stroke={lit ? 'rgba(79,179,158,.85)' : 'rgba(255,255,255,.42)'} strokeWidth={lit ? 1.5 : 1}
-                          strokeDasharray={dashFor(e.strength)} opacity={opacity}
-                          markerStart={lit ? 'url(#arrow-on)' : 'url(#arrow-dim)'}
-                          markerEnd={lit ? 'url(#arrow-on)' : 'url(#arrow-dim)'}
-                        />
+                        <g key={`${e.from}->${e.to}-${i}`} opacity={opacity} style={{ transition: 'opacity .18s ease' }}>
+                          <line x1={x1} y1={y1} x2={x2} y2={y2} strokeLinecap="round"
+                            stroke={lit ? 'rgba(79,179,158,.16)' : 'rgba(79,179,158,.08)'} strokeWidth={lit ? 5 : 3.5}
+                            strokeDasharray={dash} />
+                          <line x1={x1} y1={y1} x2={x2} y2={y2}
+                            stroke={lit ? '#4FB39E' : 'rgba(79,179,158,.24)'} strokeWidth={lit ? 1.8 : 1.2}
+                            strokeDasharray={dash} opacity={lit ? 0.85 : 1}
+                            markerStart={lit ? 'url(#arrow-on)' : 'url(#arrow-dim)'}
+                            markerEnd={lit ? 'url(#arrow-on)' : 'url(#arrow-dim)'}
+                          />
+                        </g>
                       )
                     })}
                   </svg>
@@ -1101,16 +1185,17 @@ export function CustomizePage() {
                     )
                   })}
 
-                  {/* 中心锚点(柔光):仅多根时显示——单根时圆心已有根节点 chip,装饰块会与之重影,故隐藏 */}
+                  {/* 中心锚点:仅多根时显示——单根时圆心已有根节点 chip,装饰块会与之重影,故隐藏 */}
                   {graph && graph.roots.length > 1 && (
                     <div
-                      className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center"
+                      className="pointer-events-none absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 rounded-[10px] px-4 py-2 text-center"
                       aria-hidden
+                      style={{ background: 'rgba(8,15,13,.80)', border: '1px solid rgba(79,179,158,.18)', boxShadow: '0 0 0 5px rgba(46,143,124,.06), 0 0 0 10px rgba(46,143,124,.03), var(--shadow-2)' }}
                     >
-                      <div className="font-mono text-[10px] tracking-[0.3em]" style={{ color: 'rgba(255,255,255,.26)' }}>
+                      <div className="font-mono text-[10px] font-bold tracking-[0.3em]" style={{ color: 'var(--color-brandd)', opacity: 0.72 }}>
                         RADAR
                       </div>
-                      <div className="font-disp text-[15px]" style={{ color: 'rgba(255,255,255,.48)' }}>
+                      <div className="font-mono text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
                         {graph.roots.length} 个方向
                       </div>
                     </div>
@@ -1119,14 +1204,14 @@ export function CustomizePage() {
                 </div>
                 {/* 缩放/平移控制条 */}
                 <div
-                  className="absolute bottom-3 right-3 flex items-center gap-0.5 rounded-full px-1.5 py-1 select-none"
-                  style={{ background: 'rgba(10,14,22,.72)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(6px)' }}
+                  className="absolute bottom-3 right-3 flex select-none items-center gap-0.5 rounded-[10px] px-1.5 py-1"
+                  style={{ background: 'var(--surface-glass)', border: '1px solid var(--border-subtle)', boxShadow: 'var(--shadow-2), inset 0 1px 0 var(--border-inset)', backdropFilter: 'blur(16px) saturate(160%)', WebkitBackdropFilter: 'blur(16px) saturate(160%)' }}
                 >
-                  <button type="button" aria-label="缩小" onClick={() => zoomBtn(0.83)} className="flex h-8 w-8 items-center justify-center rounded-full text-[18px] leading-none cursor-pointer hover:bg-white/10" style={{ color: 'rgba(255,255,255,.85)' }}>−</button>
-                  <button type="button" onClick={reset100} title="重置 100%" className="min-w-[46px] rounded px-1 text-center font-mono text-[11px] cursor-pointer hover:bg-white/10" style={{ color: 'rgba(255,255,255,.6)' }}>{Math.round(view.zoom * 100)}%</button>
-                  <button type="button" aria-label="放大" onClick={() => zoomBtn(1.2)} className="flex h-8 w-8 items-center justify-center rounded-full text-[18px] leading-none cursor-pointer hover:bg-white/10" style={{ color: 'rgba(255,255,255,.85)' }}>＋</button>
-                  <span className="mx-1 h-4 w-px" style={{ background: 'rgba(255,255,255,.14)' }} />
-                  <button type="button" onClick={() => fitView(true)} className="flex h-8 items-center rounded-full px-2.5 text-[12px] cursor-pointer hover:bg-white/10" style={{ color: 'rgba(255,255,255,.85)' }}>适应</button>
+                  <button type="button" aria-label="缩小" onClick={() => zoomBtn(0.83)} className="flex h-8 w-8 items-center justify-center rounded-[6px] text-[18px] leading-none cursor-pointer hover:bg-white/10" style={{ color: 'var(--text-secondary)' }}>−</button>
+                  <button type="button" onClick={reset100} title="重置 100%" className="min-w-[46px] rounded-[6px] px-1 text-center font-mono text-[11px] font-medium cursor-pointer hover:bg-white/10" style={{ color: 'var(--color-brandd)' }}>{Math.round(view.zoom * 100)}%</button>
+                  <button type="button" aria-label="放大" onClick={() => zoomBtn(1.2)} className="flex h-8 w-8 items-center justify-center rounded-[6px] text-[18px] leading-none cursor-pointer hover:bg-white/10" style={{ color: 'var(--text-secondary)' }}>＋</button>
+                  <span className="mx-1 h-4 w-px" style={{ background: 'var(--border-subtle)' }} />
+                  <button type="button" onClick={() => fitView(true)} className="flex h-8 items-center rounded-[6px] px-2.5 text-[12px] cursor-pointer hover:bg-white/10" style={{ color: 'var(--text-secondary)' }}>适应</button>
                 </div>
                 {pending && (
                   <RegionPicker sentence={pending.sentence} suggestions={pending.suggestions}
