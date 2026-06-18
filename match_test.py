@@ -19,3 +19,14 @@ def test_match_routes_by_product(tmp_path, monkeypatch):
     c = sqlite3.connect(db)
     hit = [r[0] for r in c.execute("SELECT sub_id FROM sub_items").fetchall()]; c.close()
     assert hit == ["led"]                               # 只进 LED 订阅, 不进鞋类
+
+def test_active_sub_queries_union(tmp_path, monkeypatch):
+    db = str(tmp_path / "subs.db")
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE subs(sub_id TEXT, channel TEXT, user_addr TEXT, queries TEXT)")
+    c.execute("INSERT INTO subs VALUES('a','email','a@x','[\"arancel LED\",\"NOM\"]')")
+    c.execute("INSERT INTO subs VALUES('b','email','b@x','[\"NOM\",\"DOF reforma\"]')")
+    c.commit(); c.close()
+    import match; monkeypatch.setattr(match, "SUBS", db)
+    qs = match.active_sub_queries()
+    assert qs == ["arancel LED", "NOM", "DOF reforma"]

@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from engine import Store, embed
 from ingest import ingest_items, make_id
 import backends
-from match import match_item_to_subs
+from match import match_item_to_subs, active_sub_queries
 from poller import http_get
 import crawl, sources_store
 
@@ -62,6 +62,18 @@ def process_and_route(items):
             continue
         routed += match_item_to_subs(raw, emb)
     return routed
+
+def layer_official():
+    """② 官方源轮询: DOF 近几日公报中, 命中活跃订阅西语词的条目(DOF 无 RSS, 靠日期索引)。"""
+    queries = active_sub_queries()
+    if not queries:
+        return 0
+    hits = crawl.dof_recent(queries, days=2)            # 实时层只看近 2 天(全量靠 Layer3)
+    for h in hits:
+        h["region"] = "墨西哥"                           # DOF=墨西哥官方
+    total = process_and_route(hits)
+    print(f"[ingest_daemon] layer_official(DOF): 命中条目 {len(hits)}, 路由 {total}")
+    return total
 
 def layer_rss():
     """① RSS 增量: 抓所有已发现且有 rss_url 的信源, 解析新条目喂入共享管线。"""
