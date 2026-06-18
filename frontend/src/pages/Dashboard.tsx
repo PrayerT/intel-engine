@@ -7,7 +7,9 @@ import { Heartbeat } from '../components/Heartbeat'
 import { PaidBody } from '../components/PaidBody'
 import { FreeBody } from '../components/FreeBody'
 import { SourcePanel } from '../components/SourcePanel'
+import { PriorityHeatmap } from '../components/PriorityHeatmap'
 import { fetchDashboard, type DashboardData } from '../lib/api'
+import type { Quadrant } from '../types'
 
 function Notice({ title, body, cta, pulse }: {
   title: string; body: string
@@ -37,6 +39,7 @@ export function Dashboard() {
   const [data, setData] = useState<DashboardData | null>(null)
   const [err, setErr] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [quad, setQuad] = useState<Quadrant | null>(null)   // 热力图选中的象限(筛选下方情报流)
 
   const load = useCallback(() => {
     if (!email) { setLoading(false); return }
@@ -52,6 +55,8 @@ export function Dashboard() {
     if (email && typeof window !== 'undefined') window.localStorage.setItem('intelEmail', email)
   }, [email])
 
+  useEffect(() => { setQuad(null) }, [email])   // 切换订阅 -> 清空象限筛选
+
   // 抓取中:每 6s 轮询直到 ready / error
   useEffect(() => {
     if (!data?.exists) return
@@ -64,6 +69,8 @@ export function Dashboard() {
   const tier: 'free' | 'paid' = data?.tier === 'paid' ? 'paid' : 'free'
   const populating = data?.exists && (data.status === 'pending' || data.status === 'populating')
   const ready = data?.exists && !populating
+  const intelAll = data?.intel || []
+  const shown = quad ? intelAll.filter((it) => it.quadrant === quad) : intelAll   // 象限筛选后的情报流
 
   return (
     <>
@@ -96,9 +103,12 @@ export function Dashboard() {
             <div className="grid grid-cols-1 lg:grid-cols-[1fr_308px] gap-7 pb-16">
               <main>
                 {data.intel && data.intel.length > 0 ? (
-                  tier === 'paid'
-                    ? <PaidBody intel={data.intel} correlation={data.correlation} timeline={data.timeline} />
-                    : <FreeBody intel={data.intel} />
+                  <>
+                    <PriorityHeatmap intel={intelAll} active={quad} onSelect={setQuad} />
+                    {tier === 'paid'
+                      ? <PaidBody intel={shown} correlation={data.correlation} timeline={data.timeline} />
+                      : <FreeBody intel={shown} />}
+                  </>
                 ) : (
                   <div className="rounded-[12px] border border-line bg-surface p-8 text-center" style={{ marginTop: '2vh' }}>
                     <div className="font-mono text-[12px] text-muted mb-2"><span className="text-brand">●</span> 暂无情报</div>

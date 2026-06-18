@@ -513,8 +513,16 @@ def _tier_zh_from_tags(tags):
 
 def _cat_from_tags(tags):
     for t in tags:
-        if not t.startswith("可信度:"):
+        if not t.startswith("可信度:") and not t.startswith("象限:"):
             return t
+    return ""
+
+
+def _quadrant_from_tags(tags):
+    """从 tags 取艾森豪威尔象限(重要紧急/重要不紧急/不重要紧急/不重要不紧急); 旧条目无此标签返回 ""。"""
+    for t in tags:
+        if t.startswith("象限:"):
+            return t.split(":", 1)[1].strip()
     return ""
 
 
@@ -571,6 +579,7 @@ def api_dashboard(email):
         tnum = _TIER_NUM.get(_tier_zh_from_tags(tags), 2)
         intel.append({
             "id": r["item_id"], "cat": _cat_from_tags(tags) or "情报", "tier": tnum,
+            "quadrant": _quadrant_from_tags(tags),
             "ageLabel": r["recency"] or "", "ageDays": i, "isNew": i < 3,
             "title": r["title"] or "", "fact": (r["so_what"] or "") if "so_what" in r.keys() else "",
             "summary": (r["summary"] or "") if paid else "", "source": r["source_name"] or "", "url": r["source_url"] or "",

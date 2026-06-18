@@ -46,6 +46,13 @@ def _set_status(email, status, expanded=None, note=None):
     finally:
         c.close()
 
+# 重要性 × 紧急性 -> 艾森豪威尔象限标签(存入 tags, 复用 "可信度:" 同机制; dashboard 据此画优先级热力图)
+_QUADRANT = {("high", "high"): "重要紧急", ("high", "low"): "重要不紧急",
+             ("low", "high"): "不重要紧急", ("low", "low"): "不重要不紧急"}
+
+def _quad_tag(cls):
+    return "象限:" + _QUADRANT.get((cls.get("importance", "low"), cls.get("urgency", "low")), "不重要不紧急")
+
 def _process_candidate(it):
     """单条候选 -> 闸门 -> (gnews 命中才解码取真实正文) -> 入库 raw。不合格返回 None。"""
     title = it.get("title", "") or ""
@@ -70,8 +77,9 @@ def _process_candidate(it):
             return None                    # 正文异常/过短 -> 丢
         url = real
     cat = cls["category"]
+    tags = [t for t in [cat, _quad_tag(cls)] if t]
     return {"title_zh": cls["title_zh"] or title, "summary_zh": "", "so_what": "",
-            "region": "墨西哥", "tags": [cat] if cat else [],
+            "region": "墨西哥", "tags": tags,
             "source_name": it.get("source_name", ""), "source_url": url,
             "recency": it.get("date", ""), "raw_body": body}
 
@@ -93,7 +101,7 @@ def _process_disc(c):
             return None
     cat = cls["category"]
     tier_zh = _TIER_ZH.get(c.get("tier"), "")
-    tags = [t for t in [cat, (f"可信度:{tier_zh}" if tier_zh else "")] if t]
+    tags = [t for t in [cat, (f"可信度:{tier_zh}" if tier_zh else ""), _quad_tag(cls)] if t]
     return {"title_zh": cls["title_zh"] or title, "summary_zh": "", "so_what": "",
             "region": c.get("region") or "全球", "tags": tags,
             "source_name": c.get("source_name", ""), "source_url": c["url"], "recency": "", "raw_body": body}

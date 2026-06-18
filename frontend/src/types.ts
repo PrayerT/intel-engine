@@ -1,9 +1,13 @@
 export type Tier = 1 | 2 | 3 | 4 // 1自媒体 2地方 3权威 4官方
 
+/** 艾森豪威尔象限码(后端按重要×紧急 AI 判定); 旧条目未分类时为 "" / undefined。 */
+export type Quadrant = '重要紧急' | '重要不紧急' | '不重要紧急' | '不重要不紧急'
+
 export interface Intel {
   id: string
   cat: string
   tier: Tier
+  quadrant?: Quadrant | ''
   ageDays: number
   ageLabel: string
   isNew?: boolean

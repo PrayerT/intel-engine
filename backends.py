@@ -182,8 +182,12 @@ _CLASSIFY = ("你是跨境外贸情报分类器。下面是墨西哥/拉美的�
     "各品类的进口规定与认证(如 NOM 标准); 物流/港口/清关; 支付与金融(OXXO/SPEI/fintech); "
     "电商平台规则(Mercado Libre/Amazon/TikTok Shop/Shein 等); 以及影响进口成本的汇率/宏观经济。\n"
     "与上述无关的纯政治选举/体育/娱乐/犯罪社会/地方民生等, 判为不相关。判断【从宽】: 只要可能影响跨境卖家就算相关。\n"
+    "再按【对中国跨境卖家的行动价值】打两个维度(只在相关时有意义):\n"
+    "- importance 重要性: 是否实质影响卖家的成本/准入/合规/销路 —— 关税认证准入、平台规则、强制标准变动=high; 泛行业评论/历史回顾/边缘话题=low。\n"
+    "- urgency 紧急性: 是否有时间窗或需尽快行动 —— 新规即将生效/已生效/突发事件=high; 长期趋势/背景分析/无明确时点=low。\n"
     '只输出 JSON: {{"is_trade": true或false, "title_zh":"忠实中文标题<30字", '
-    '"category":"从[关税/海关/税务/平台规则/物流/选品/支付/宏观经济/产业/其他]里选最贴切的一个"}}\n'
+    '"category":"从[关税/海关/税务/平台规则/物流/选品/支付/宏观经济/产业/其他]里选最贴切的一个", '
+    '"importance":"high或low", "urgency":"high或low"}}\n'
     "【标题】{title}\n【正文开头】{snippet}")
 
 def classify_trade(title, snippet=""):
@@ -191,7 +195,10 @@ def classify_trade(title, snippet=""):
     不喂全文 -> 单条成本极低; 语义判断而非关键词匹配 -> 不会漏掉没预设过的细分品类。"""
     prompt = _CLASSIFY.format(title=(title or "")[:200], snippet=(snippet or "")[:300])
     d = ask_json(prompt) or {}
-    return {"is_trade": bool(d.get("is_trade")), "title_zh": d.get("title_zh") or "", "category": d.get("category") or ""}
+    imp = "high" if str(d.get("importance", "")).strip().lower() == "high" else "low"
+    urg = "high" if str(d.get("urgency", "")).strip().lower() == "high" else "low"
+    return {"is_trade": bool(d.get("is_trade")), "title_zh": d.get("title_zh") or "",
+            "category": d.get("category") or "", "importance": imp, "urgency": urg}
 
 
 _EXPAND = ("你在帮一个中国跨境卖家做墨西哥外贸情报。卖家给的种子词(可能是中文品类/业务词): {seed}\n"
