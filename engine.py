@@ -12,7 +12,7 @@
   引擎按【地区过滤 + bge-m3 语义关键词匹配】把新情报匹配给订阅
   -> 经该用户所在【通道】Channel.push() 推送(去重)
 """
-import json, sqlite3, math, time, urllib.request, subprocess, os, smtplib, hashlib
+import json, sqlite3, math, time, urllib.request, subprocess, os, smtplib, hashlib, threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from email.mime.text import MIMEText
@@ -93,26 +93,37 @@ CREATE TABLE IF NOT EXISTS sub_analysis(
 """
 SUBS_MIGRATE = ["status TEXT", "expanded TEXT", "expand_note TEXT", "last_crawl REAL"]   # 旧 subs 表补列
 
+# 并发加固: ThreadingHTTPServer 下 populate_sub/refresh_all 多线程并发写 radar.db。
+# _WRITE_LOCK 进程内串行化所有 Store 写 -> 杜绝写-写争用(默认 5s timeout 等不到锁会抛 "database is locked")。
+# _harden 给连接开 WAL(读 dashboard/enrich 不再阻塞写)+ 30s busy_timeout(兜底跨进程, 如 backfill 脚本)。
+_WRITE_LOCK = threading.Lock()
+
+def _harden(conn):
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    return conn
+
 class Store:
     """items 存 radar.db; subs+deliveries 存独立 subs.db -> 重建/清空情报库不影响用户订阅。"""
     def __init__(self, path, subs_path=None):
-        self.db = sqlite3.connect(path); self.db.executescript(ITEMS_SCHEMA)
+        self.db = _harden(sqlite3.connect(path, timeout=30)); self.db.executescript(ITEMS_SCHEMA)
         try:                       # 旧库迁移: 补 raw 列(已存在则忽略)
             self.db.execute("ALTER TABLE items ADD COLUMN raw TEXT"); self.db.commit()
         except sqlite3.OperationalError:
             pass
         if not subs_path:
             subs_path = os.path.join(os.path.dirname(os.path.abspath(path)) or ".", "subs.db")
-        self.sdb = sqlite3.connect(subs_path); self.sdb.executescript(SUBS_SCHEMA)
+        self.sdb = _harden(sqlite3.connect(subs_path, timeout=30)); self.sdb.executescript(SUBS_SCHEMA)
         for col in SUBS_MIGRATE:               # 旧 subs 表补列(已存在则忽略)
             try:
                 self.sdb.execute(f"ALTER TABLE subs ADD COLUMN {col}"); self.sdb.commit()
             except sqlite3.OperationalError:
                 pass
     def add_item(self, it: IntelItem):
-        self.db.execute("INSERT OR REPLACE INTO items VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (it.item_id, it.title, it.summary, it.so_what, it.region, json.dumps(it.tags, ensure_ascii=False),
-             it.source_name, it.source_url, it.recency, json.dumps(it.embedding), it.raw or "")); self.db.commit()
+        with _WRITE_LOCK:                      # 进程内写锁: 杜绝并发线程同时写 radar.db
+            self.db.execute("INSERT OR REPLACE INTO items VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (it.item_id, it.title, it.summary, it.so_what, it.region, json.dumps(it.tags, ensure_ascii=False),
+                 it.source_name, it.source_url, it.recency, json.dumps(it.embedding), it.raw or "")); self.db.commit()
     def all_items(self):
         out = []
         for r in self.db.execute("SELECT item_id,title,summary,so_what,region,tags,source_name,source_url,recency,emb,raw FROM items"):
