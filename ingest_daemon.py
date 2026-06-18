@@ -92,5 +92,26 @@ def layer_rss():
     print(f"[ingest_daemon] layer_rss: {len(feeds)} feeds, 路由命中 {total}")
     return total
 
+def _due(last, interval, now):
+    return (now - last) >= interval
+
+RSS_INTERVAL = 1200       # 20min
+OFFICIAL_INTERVAL = 3600  # 1h
+
+def main(tick=60):
+    """调度循环: 各层按间隔串行触发。时间由外部 time 提供, 便于测试可注入。"""
+    last = {"rss": 0.0, "official": 0.0}
+    print("[ingest_daemon] 启动: RSS 20min / 官方 1h")
+    while True:
+        now = time.time()
+        try:
+            if _due(last["rss"], RSS_INTERVAL, now):
+                layer_rss(); last["rss"] = time.time()
+            if _due(last["official"], OFFICIAL_INTERVAL, now):
+                layer_official(); last["official"] = time.time()
+        except Exception as e:
+            print(f"[ingest_daemon] tick err: {e}")
+        time.sleep(tick)
+
 if __name__ == "__main__":
-    pass
+    main()

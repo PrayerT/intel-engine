@@ -24,3 +24,8 @@ def test_layer_rss_fetches_each_feed(monkeypatch):
     monkeypatch.setattr(ingest_daemon, "process_and_route", lambda items: seen.extend(items) or 0)
     ingest_daemon.layer_rss()
     assert seen and seen[0]["title"] == "LED新规" and seen[0]["region"] == "墨西哥"
+
+def test_due():
+    import ingest_daemon
+    assert ingest_daemon._due(0, 1200, 1500) is True       # 超过间隔
+    assert ingest_daemon._due(1000, 1200, 1500) is False   # 未到

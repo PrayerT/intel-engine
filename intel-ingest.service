@@ -1,0 +1,14 @@
+[Unit]
+Description=Intel Realtime Ingest (RSS + official polling)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/root/intel-engine
+# -u: 关闭块缓冲, 日志实时落 journald(与 intel-web 一致)
+ExecStart=/usr/bin/python3 -u /root/intel-engine/ingest_daemon.py
+Restart=always
+RestartSec=15
+SyslogIdentifier=intel-ingest
+
+[Install]
+WantedBy=multi-user.target
