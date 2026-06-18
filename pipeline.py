@@ -148,7 +148,7 @@ def _merge_discoveries(discs):
     """逐句 discover_sources 的结果合并: sources 按 domain 去重, candidates 按 url 去重, region 取并集。"""
     sources, seen_dom = [], set()
     cands, seen_url = [], set()
-    regions, products = [], []
+    regions, products, queries = [], [], []
     for d in discs:
         for s in (d.get("sources") or []):
             dom = s.get("domain")
@@ -164,7 +164,11 @@ def _merge_discoveries(discs):
         for p in (d.get("products") or []):
             if p and p not in products:
                 products.append(p)
-    return {"region": "/".join(regions), "sources": sources, "candidates": cands, "products": products}
+        for q in (d.get("queries") or []):
+            if q and q not in queries:
+                queries.append(q)
+    return {"region": "/".join(regions), "sources": sources, "candidates": cands,
+            "products": products, "queries": queries}
 
 def populate_sub(email, query_text):
     """后台任务: 对需求里【每一句】各做信源发现, 跨句合并去重 -> 对合并候选定向抓取 -> 入库。
@@ -216,6 +220,16 @@ def populate_sub(email, query_text):
         if raws and not kept:
             note = (note or "") + " · 本批暂无与你产品直接相关的情报,系统将定期重试"
         _set_status(email, "ready", expanded=expanded, note=note)
+        # 持久化订阅锚点(供 ingest_daemon 的 match / DOF 轮询复用; 无产品则 prod_emb 存 [])
+        try:
+            pe = json.dumps(prod_embs, ensure_ascii=False)
+            c2 = sqlite3.connect(SUBS, timeout=30)
+            c2.execute("UPDATE subs SET products=?, prod_emb=?, queries=? WHERE channel='email' AND user_addr=?",
+                       (json.dumps(disc.get("products") or [], ensure_ascii=False), pe,
+                        json.dumps(disc.get("queries") or [], ensure_ascii=False), email))
+            c2.commit(); c2.close()
+        except Exception as e:
+            print(f"[populate_sub] 锚点持久化失败: {e}")
         print(f"[populate_sub] {email}: 候选 {len(cands)} 有效 {len(raws)} 收口留 {len(kept)} 入库 {added} | {note}")
         return added
     except Exception as e:

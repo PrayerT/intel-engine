@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS subs(
   sub_id TEXT PRIMARY KEY, channel TEXT, user_addr TEXT,
   regions TEXT, keywords TEXT, query_text TEXT, emb TEXT,
   status TEXT, expanded TEXT, expand_note TEXT, last_crawl REAL,
+  products TEXT, prod_emb TEXT, queries TEXT,
   UNIQUE(channel, user_addr));
 CREATE TABLE IF NOT EXISTS deliveries(
   sub_id TEXT, item_id TEXT, ts REAL, PRIMARY KEY(sub_id, item_id));
@@ -91,7 +92,8 @@ CREATE TABLE IF NOT EXISTS sub_items(
 CREATE TABLE IF NOT EXISTS sub_analysis(
   sub_id TEXT, kind TEXT, content TEXT, ts REAL, PRIMARY KEY(sub_id, kind));
 """
-SUBS_MIGRATE = ["status TEXT", "expanded TEXT", "expand_note TEXT", "last_crawl REAL"]   # 旧 subs 表补列
+SUBS_MIGRATE = ["status TEXT", "expanded TEXT", "expand_note TEXT", "last_crawl REAL",
+                "products TEXT", "prod_emb TEXT", "queries TEXT"]   # 旧 subs 表补列
 
 # 并发加固: ThreadingHTTPServer 下 populate_sub/refresh_all 多线程并发写 radar.db。
 # _WRITE_LOCK 进程内串行化所有 Store 写 -> 杜绝写-写争用(默认 5s timeout 等不到锁会抛 "database is locked")。
