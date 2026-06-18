@@ -7,6 +7,8 @@ from engine import Store, embed
 from ingest import ingest_items, make_id
 import backends
 from match import match_item_to_subs
+from poller import http_get
+import crawl, sources_store
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RADAR = os.path.join(BASE, "radar.db")
@@ -60,6 +62,23 @@ def process_and_route(items):
             continue
         routed += match_item_to_subs(raw, emb)
     return routed
+
+def layer_rss():
+    """① RSS 增量: 抓所有已发现且有 rss_url 的信源, 解析新条目喂入共享管线。"""
+    feeds = sources_store.feeds_with_rss()
+    total = 0
+    for f in feeds:
+        try:
+            xml = http_get(f["rss_url"], timeout=12)
+        except Exception:
+            continue
+        items = crawl._parse_rss(xml)
+        for it in items:
+            it["region"] = f.get("region") or ""
+            it.setdefault("source_name", f.get("name", ""))
+        total += process_and_route(items)
+    print(f"[ingest_daemon] layer_rss: {len(feeds)} feeds, 路由命中 {total}")
+    return total
 
 if __name__ == "__main__":
     pass

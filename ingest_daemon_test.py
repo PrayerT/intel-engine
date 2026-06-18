@@ -13,3 +13,14 @@ def test_process_and_route_gates_and_routes(monkeypatch):
             {"title": "鞋类反倾销", "body": "...", "source_url": "u2"}]
     ingest_daemon.process_and_route(raws)
     assert calls["matched"] == ["LED灯进口新规"]    # 只有 is_trade 的被路由
+
+def test_layer_rss_fetches_each_feed(monkeypatch):
+    import ingest_daemon, sources_store, crawl
+    monkeypatch.setattr(sources_store, "feeds_with_rss",
+        lambda: [{"domain": "a.com", "rss_url": "http://a/feed", "region": "墨西哥", "name": "A"}])
+    monkeypatch.setattr(ingest_daemon, "http_get", lambda u, **k: "<rss>...</rss>")
+    monkeypatch.setattr(crawl, "_parse_rss", lambda xml: [{"url": "http://a/x", "title": "LED新规", "date": "", "source_name": "A"}])
+    seen = []
+    monkeypatch.setattr(ingest_daemon, "process_and_route", lambda items: seen.extend(items) or 0)
+    ingest_daemon.layer_rss()
+    assert seen and seen[0]["title"] == "LED新规" and seen[0]["region"] == "墨西哥"
