@@ -100,6 +100,7 @@ OFFICIAL_INTERVAL = 3600  # 1h
 
 def main(tick=60):
     """调度循环: 各层按间隔串行触发。时间由外部 time 提供, 便于测试可注入。"""
+    Store(RADAR, subs_path=SUBS)              # 启动即触发迁移, 确保 subs 有 products/prod_emb/queries 列(否则裸查崩)
     last = {"rss": 0.0, "official": 0.0}
     print("[ingest_daemon] 启动: RSS 20min / 官方 1h")
     while True:
