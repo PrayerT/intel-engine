@@ -230,6 +230,11 @@ def populate_sub(email, query_text):
             c2.commit(); c2.close()
         except Exception as e:
             print(f"[populate_sub] 锚点持久化失败: {e}")
+        try:
+            import sources_store
+            sources_store.upsert_sources(sources, disc.get("region") or "")
+        except Exception as e:
+            print(f"[populate_sub] 信源持久化失败: {e}")
         print(f"[populate_sub] {email}: 候选 {len(cands)} 有效 {len(raws)} 收口留 {len(kept)} 入库 {added} | {note}")
         return added
     except Exception as e:
