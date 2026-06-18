@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""实时摄取守护: 三层(RSS增量 / 官方源轮询 / Layer3=现有 timer)抓增量 -> 闸门 -> 入库 -> 匹配订阅。
+只做内容新鲜度, 不做 push。各层串行跑, 降低跨进程 radar.db 写争用。"""
+import os, sys, time, sqlite3, json
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from engine import Store, embed
+from ingest import ingest_items, make_id
+import backends
+from match import match_item_to_subs
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+RADAR = os.path.join(BASE, "radar.db")
+SUBS = os.path.join(BASE, "subs.db")
+
+# 复用 pipeline 的象限/scope 标签逻辑, 保持入库一致
+from pipeline import _quad_tag
+
+def _already_have(iid):
+    c = sqlite3.connect("file:" + RADAR + "?mode=ro", uri=True)
+    try:
+        r = c.execute("SELECT 1 FROM items WHERE item_id=?", (iid,)).fetchone()
+    finally:
+        c.close()
+    return r is not None
+
+def _raw_from_classified(it, cls):
+    cat = cls["category"]
+    tags = [t for t in [cat, _quad_tag(cls)] if t]
+    return {"title_zh": cls["title_zh"] or it.get("title", ""), "summary_zh": "", "so_what": "",
+            "region": it.get("region") or "全球", "tags": tags, "scope": cls.get("scope", "vertical"),
+            "source_name": it.get("source_name", ""), "source_url": it.get("url") or it.get("source_url", ""),
+            "recency": it.get("date", ""), "raw_body": (it.get("_body") or it.get("body") or "")[:6000]}
+
+def _ingest_one(raw):
+    """入全局库并返回该条 item 向量(供 match)。"""
+    store = Store(RADAR, subs_path=SUBS)
+    ingest_items(store, [raw])
+    iid = make_id(raw.get("source_url", ""), raw.get("title_zh", ""))
+    c = sqlite3.connect("file:" + RADAR + "?mode=ro", uri=True)
+    try:
+        row = c.execute("SELECT emb FROM items WHERE item_id=?", (iid,)).fetchone()
+    finally:
+        c.close()
+    return json.loads(row[0]) if row and row[0] else None
+
+def process_and_route(items):
+    """items: [{title, body/_body, url/source_url, date?, source_name?, region?}]。
+    已存在跳过; 新条目 classify_trade 闸门 -> ingest -> match_item_to_subs。返回路由命中总数。"""
+    routed = 0
+    for it in items:
+        iid = make_id(it.get("url") or it.get("source_url", ""), it.get("title", ""))
+        if _already_have(iid):
+            continue                                    # 去重: 不重复 classify
+        cls = backends.classify_trade(it.get("title", ""), (it.get("_body") or it.get("body") or "")[:300])
+        if not cls["is_trade"]:
+            continue
+        raw = _raw_from_classified(it, cls)
+        emb = _ingest_one(raw)
+        if emb is None:
+            continue
+        routed += match_item_to_subs(raw, emb)
+    return routed
+
+if __name__ == "__main__":
+    pass
