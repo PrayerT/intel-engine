@@ -6,7 +6,7 @@
 import sys, os, time, sqlite3, json, hashlib
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from engine import Store
+from engine import Store, embed, cosine
 from ingest import ingest_items, make_id
 from backends import expand_keywords, classify_trade
 from crawl import crawl_for_keywords, gnews_real_url
@@ -53,6 +53,44 @@ _QUADRANT = {("high", "high"): "重要紧急", ("high", "low"): "重要不紧急
 def _quad_tag(cls):
     return "象限:" + _QUADRANT.get((cls.get("importance", "low"), cls.get("urgency", "low")), "不重要不紧急")
 
+# 用户产品相关性闸门: 阈值经生产 LED 数据标定(纯产品锚点下 LED cosine 0.44~0.65 / 鞋类 0.28~0.37)
+THETA = 0.45
+
+def _filter_decide(scope, item_emb, prod_embs):
+    """是否把该条挂给订阅: 无产品锚点->全留; 横向宏观->留(影响所有进口商); 否则需 max cosine(锚点,item)>=THETA。"""
+    if not prod_embs:
+        return True
+    if scope == "horizontal":
+        return True
+    if not item_emb:
+        return False
+    return max((cosine(p, item_emb) for p in prod_embs), default=0.0) >= THETA
+
+def _relevance_filter(raws, prod_embs):
+    """按用户产品锚点收口 raws(挂载前)。返回 (保留, 丢弃数)。item 向量在 ingest 已存, 此处从 radar.db 读回。"""
+    if not prod_embs:
+        return raws, 0
+    ids = [make_id(r.get("source_url", ""), r.get("title_zh", "")) for r in raws]
+    embs = {}
+    conn = sqlite3.connect(RADAR, timeout=30)
+    try:
+        for iid in set(ids):
+            row = conn.execute("SELECT emb FROM items WHERE item_id=?", (iid,)).fetchone()
+            if row and row[0]:
+                try:
+                    embs[iid] = json.loads(row[0])
+                except Exception:
+                    pass
+    finally:
+        conn.close()
+    kept, dropped = [], 0
+    for r, iid in zip(raws, ids):
+        if _filter_decide(r.get("scope"), embs.get(iid), prod_embs):
+            kept.append(r)
+        else:
+            dropped += 1
+    return kept, dropped
+
 def _process_candidate(it):
     """单条候选 -> 闸门 -> (gnews 命中才解码取真实正文) -> 入库 raw。不合格返回 None。"""
     title = it.get("title", "") or ""
@@ -79,7 +117,7 @@ def _process_candidate(it):
     cat = cls["category"]
     tags = [t for t in [cat, _quad_tag(cls)] if t]
     return {"title_zh": cls["title_zh"] or title, "summary_zh": "", "so_what": "",
-            "region": "墨西哥", "tags": tags,
+            "region": "墨西哥", "tags": tags, "scope": cls.get("scope", "vertical"),
             "source_name": it.get("source_name", ""), "source_url": url,
             "recency": it.get("date", ""), "raw_body": body}
 
@@ -103,14 +141,14 @@ def _process_disc(c):
     tier_zh = _TIER_ZH.get(c.get("tier"), "")
     tags = [t for t in [cat, (f"可信度:{tier_zh}" if tier_zh else ""), _quad_tag(cls)] if t]
     return {"title_zh": cls["title_zh"] or title, "summary_zh": "", "so_what": "",
-            "region": c.get("region") or "全球", "tags": tags,
+            "region": c.get("region") or "全球", "tags": tags, "scope": cls.get("scope", "vertical"),
             "source_name": c.get("source_name", ""), "source_url": c["url"], "recency": "", "raw_body": body}
 
 def _merge_discoveries(discs):
     """逐句 discover_sources 的结果合并: sources 按 domain 去重, candidates 按 url 去重, region 取并集。"""
     sources, seen_dom = [], set()
     cands, seen_url = [], set()
-    regions = []
+    regions, products = [], []
     for d in discs:
         for s in (d.get("sources") or []):
             dom = s.get("domain")
@@ -123,7 +161,10 @@ def _merge_discoveries(discs):
         rg = (d.get("region") or "").strip()
         if rg and rg not in regions:
             regions.append(rg)
-    return {"region": "/".join(regions), "sources": sources, "candidates": cands}
+        for p in (d.get("products") or []):
+            if p and p not in products:
+                products.append(p)
+    return {"region": "/".join(regions), "sources": sources, "candidates": cands, "products": products}
 
 def populate_sub(email, query_text):
     """后台任务: 对需求里【每一句】各做信源发现, 跨句合并去重 -> 对合并候选定向抓取 -> 入库。
@@ -160,11 +201,22 @@ def populate_sub(email, query_text):
         raws = [r for r in results if r]
         store = Store(RADAR, subs_path=SUBS)
         added = ingest_items(store, raws)
-        _record_sub_items(email, raws)
+        prod_embs = []                          # 用户产品锚点 -> 相关性收口; 无产品(纯市场需求)则不过滤
+        for p in (disc.get("products") or []):
+            try:
+                prod_embs.append(embed(p))
+            except Exception:
+                pass
+        kept, dropped = _relevance_filter(raws, prod_embs)
+        _record_sub_items(email, kept)
         if not raws:
             note = (note + " · 本批未通过外贸筛选或正文抓取失败,暂无入库情报") if note else "暂未发现可用信源,系统将定期重试"
+        elif dropped:
+            note = (note or "") + f" · 按产品({'/'.join(disc.get('products') or [])})收口: 留 {len(kept)}/{len(raws)}"
+        if raws and not kept:
+            note = (note or "") + " · 本批暂无与你产品直接相关的情报,系统将定期重试"
         _set_status(email, "ready", expanded=expanded, note=note)
-        print(f"[populate_sub] {email}: {note}, 候选 {len(cands)}, 有效 {len(raws)}, 入库 {added}")
+        print(f"[populate_sub] {email}: 候选 {len(cands)} 有效 {len(raws)} 收口留 {len(kept)} 入库 {added} | {note}")
         return added
     except Exception as e:
         _set_status(email, "error")

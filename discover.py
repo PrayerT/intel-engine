@@ -91,6 +91,7 @@ def discover_candidates(sentence, per_query=8):
     queries = plan["queries"] or [sentence]
     region = plan["region"] or "全球"
     ccs = plan.get("country_codes") or []
+    products = plan.get("products") or []
 
     with ThreadPoolExecutor(max_workers=6) as ex:
         batches = list(ex.map(lambda q: tavily_search(q, per_query), queries))
@@ -110,7 +111,7 @@ def discover_candidates(sentence, per_query=8):
                 cand[dom] = {"domain": dom, "title": r.get("title", ""), "snippet": r.get("content", "")}
     cands = list(cand.values())
     if not cands:
-        return {"region": region, "ccs": ccs, "queries": queries, "sources": [], "hits": []}
+        return {"region": region, "ccs": ccs, "queries": queries, "products": products, "sources": [], "hits": []}
 
     # 仅【目标地区国家码】的政府域硬判官方;其余交 LLM 结合地区分层
     rest = [c for c in cands if not _is_local_gov(c["domain"], ccs)]
@@ -124,7 +125,7 @@ def discover_candidates(sentence, per_query=8):
             info = cls.get(dom, {"tier": "self", "name": dom})
             sources.append({"domain": dom, "name": info["name"], "tier": info["tier"]})
     sources.sort(key=lambda s: TIER_RANK.get(s["tier"], 1), reverse=True)
-    return {"region": region, "ccs": ccs, "queries": queries, "sources": sources, "hits": hits}
+    return {"region": region, "ccs": ccs, "queries": queries, "products": products, "sources": sources, "hits": hits}
 
 
 def probe_source(s):
@@ -140,7 +141,7 @@ def discover_sources(sentence, per_query=8):
     返回 {region, queries, sources:[全部, 带 alive/rss_url], candidates:[全部命中]}。"""
     c = discover_candidates(sentence, per_query)
     if not c["sources"]:
-        return {"region": c["region"], "queries": c["queries"], "sources": [], "candidates": []}
+        return {"region": c["region"], "queries": c["queries"], "products": c.get("products") or [], "sources": [], "candidates": []}
     with ThreadPoolExecutor(max_workers=16) as ex:
         probed = list(ex.map(probe_source, c["sources"]))
     probed.sort(key=lambda s: (s["alive"], TIER_RANK.get(s["tier"], 1)), reverse=True)
@@ -151,7 +152,7 @@ def discover_sources(sentence, per_query=8):
                    "tier": tier_by_dom.get(h["domain"], "self"),
                    "source_name": name_by_dom.get(h["domain"], h["domain"]), "region": region}
                   for h in c["hits"]]
-    return {"region": region, "queries": c["queries"], "sources": probed, "candidates": candidates}
+    return {"region": region, "queries": c["queries"], "products": c.get("products") or [], "sources": probed, "candidates": candidates}
 
 
 def crawl_discovered(sources, query, region, per_source=4, max_total=40):

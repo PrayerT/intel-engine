@@ -185,9 +185,10 @@ _CLASSIFY = ("你是跨境外贸情报分类器。下面是墨西哥/拉美的�
     "再按【对中国跨境卖家的行动价值】打两个维度(只在相关时有意义):\n"
     "- importance 重要性: 是否实质影响卖家的成本/准入/合规/销路 —— 关税认证准入、平台规则、强制标准变动=high; 泛行业评论/历史回顾/边缘话题=low。\n"
     "- urgency 紧急性: 是否有时间窗或需尽快行动 —— 新规即将生效/已生效/突发事件=high; 长期趋势/背景分析/无明确时点=low。\n"
+    "- scope 影响面: horizontal=影响【所有进口商、不分品类】的普遍变动(普遍关税体系/海关法规/进口通则/电商平台规则/支付/汇率宏观); vertical=只针对【特定品类/产品】(某品类反倾销、某产品专门 NOM、某行业特定措施)。\n"
     '只输出 JSON: {{"is_trade": true或false, "title_zh":"忠实中文标题<30字", '
     '"category":"从[关税/海关/税务/平台规则/物流/选品/支付/宏观经济/产业/其他]里选最贴切的一个", '
-    '"importance":"high或low", "urgency":"high或low"}}\n'
+    '"importance":"high或low", "urgency":"high或low", "scope":"horizontal或vertical"}}\n'
     "【标题】{title}\n【正文开头】{snippet}")
 
 def classify_trade(title, snippet=""):
@@ -197,8 +198,9 @@ def classify_trade(title, snippet=""):
     d = ask_json(prompt) or {}
     imp = "high" if str(d.get("importance", "")).strip().lower() == "high" else "low"
     urg = "high" if str(d.get("urgency", "")).strip().lower() == "high" else "low"
+    scope = "horizontal" if str(d.get("scope", "")).strip().lower() == "horizontal" else "vertical"
     return {"is_trade": bool(d.get("is_trade")), "title_zh": d.get("title_zh") or "",
-            "category": d.get("category") or "", "importance": imp, "urgency": urg}
+            "category": d.get("category") or "", "importance": imp, "urgency": urg, "scope": scope}
 
 
 _EXPAND = ("你在帮一个中国跨境卖家做墨西哥外贸情报。卖家给的种子词(可能是中文品类/业务词): {seed}\n"
@@ -379,17 +381,22 @@ def rewrite_with_region(sentence, region):
 
 # ========== 信源发现: 规划地区查询 + 对发现的域名分层 ==========
 _PLAN_SOURCES = ("用户想做这门跨境生意: {sentence}\n"
-    "你要为它规划【如何找到该生意目标市场的权威信息源】。\n"
-    "1) 判断目标地区/国家(用户说哪就是哪;没明说则按品类推断其主要市场)。\n"
-    "2) 用【该地区官方/媒体最常用的语言】(例:墨西哥=西语,阿联酋/中东=英语或阿拉伯语,欧盟=英语+当地语,美国=英语,巴西=葡语)"
-    "生成 5-8 条搜索查询。目标是搜到该国【官方机构站】(海关/商务部/官方公报等)与【权威财经或行业媒体】。\n"
-    "查询要具体、含'官方/海关/关税/进口/监管/公报'等意图词,能在搜索引擎里命中机构官网。")
+    "你要为它规划【目标市场 + 该生意要搜的情报查询】。\n"
+    "1) 判断目标地区/国家(用户说哪就是哪;没明说则按品类推断其主要市场)与该地区官方/媒体最常用语言"
+    "(例:墨西哥=西语,中东=英语或阿拉伯语,欧盟=英语+当地语,美国=英语,巴西=葡语)。\n"
+    "2) products: 提取该生意【销售的产品/品类】纯品类词(如'LED照明灯具''家具';去掉地区/出口/进口/关税/认证等非品类词)。"
+    "若需求只是泛市场要素(如'进口关税''NOM认证''海关清关')、没有具体品类, products 留空数组。\n"
+    "3) 用该地区本地语言生成 5-8 条搜索查询, 两类混合:\n"
+    "   - 【产品专属】(多数, 仅当 products 非空): 含具体产品词+市场意图(如 'iluminación LED importación México NOM arancel'), 搜该品类的关税/认证/准入情报;\n"
+    "   - 【横向宏观】(2-3 条): 不含具体产品, 搜该国普遍贸易变动(通用关税体系/海关法/进口通则/电商平台规则)。\n"
+    "查询要具体、能命中该国官方机构站与权威/行业媒体。")
 _PLAN_SCHEMA = {
     "type": "object",
     "properties": {
         "region": {"type": "string", "description": "目标地区/国家(中文)"},
         "language": {"type": "string", "description": "该地区官方/媒体主要语言(中文描述,如'英语/阿拉伯语')"},
-        "queries": {"type": "array", "items": {"type": "string"}, "description": "5-8 条该地区本地语言的搜索查询"},
+        "queries": {"type": "array", "items": {"type": "string"}, "description": "5-8 条该地区本地语言的搜索查询(产品专属为主 + 2-3 条横向宏观)"},
+        "products": {"type": "array", "items": {"type": "string"}, "description": "该生意销售的产品/品类纯品类词(中文);泛市场需求(只关税/认证/海关)留空数组"},
         "country_codes": {"type": "array", "items": {"type": "string"}, "description": "目标地区的 ISO 3166 两字母国家码(小写)。如中东=['ae','sa','qa','om','bh','kw'],墨西哥=['mx'],欧盟主要国=['de','fr','it','es'],美国=['us']"},
     },
     "required": ["region", "language", "queries", "country_codes"],
@@ -403,6 +410,7 @@ def plan_sources(sentence):
     return {"region": (d.get("region") or "").strip(),
             "language": (d.get("language") or "").strip(),
             "queries": _clean_words(d.get("queries"), 8),
+            "products": _clean_words(d.get("products"), 6),
             "country_codes": ccs}
 
 _CLASSIFY_SOURCES = ("下面是为某跨境生意搜索到的一批候选信息源(域名 | 标题 | 摘要)。\n"
