@@ -127,7 +127,7 @@ export function Landing() {
           <div className="grid lg:grid-cols-[1fr_minmax(0,460px)] gap-12 lg:gap-10 items-center">
             <div>
               <div className="rise font-mono text-[12px] text-white/55 mb-5 tracking-wider" style={{ animationDelay: '0ms' }}>
-                跨境外贸情报终端 · 墨西哥 / 拉美
+                跨境外贸情报终端 · 多市场 · 多品类
               </div>
               <h1 className="rise font-disp font-semibold tracking-tight mb-6" style={{ fontSize: 'clamp(40px,6vw,68px)', lineHeight: 1.08, letterSpacing: '-0.02em', animationDelay: '80ms' }}>
                 把你关心的外贸主题,
