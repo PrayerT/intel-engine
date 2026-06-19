@@ -5,7 +5,7 @@
 成本: 公开页只展示标题级预览(不耗摘要); 完整中文摘要仅在 Dashboard 命中条目上按需生成并缓存。
 设计: 深色情报终端风, 单一信号蓝强调色, 分隔线>卡片, 克制动效, 无 AI tell。
 """
-import os, sys, json, html, hashlib, sqlite3, urllib.parse, re, threading, mimetypes
+import os, sys, json, html, hashlib, sqlite3, urllib.parse, re, threading, mimetypes, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from engine import embed, cosine, MATCH_THRESHOLD, KNOWN_REGIONS, ensure_summary
@@ -123,6 +123,13 @@ def get_tier(email):
         return (r["tier"] if r and r["tier"] else "free")
     except Exception:
         return "free"
+
+def set_tier(email, tier="paid"):
+    """开通/变更套餐(验证期: 前端「模拟支付成功」即调用 -> 真正写 entitlements)。幂等。
+    注意: 验证期无支付校验, 任意邮箱皆可开通; 正式收费前须接真实支付回执再放行。"""
+    c = sdb()
+    c.execute("INSERT OR REPLACE INTO entitlements(user_addr,tier,ts) VALUES(?,?,?)", (email, tier, time.time()))
+    c.commit(); c.close()
 
 def save_sub(email, regions, sentences):
     """regions: list[str] 或 str(向后兼容)。sentences: list[str]。"""
@@ -768,6 +775,16 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 self._send(500, page("出错", f"<section class=hero><h1>保存失败</h1><p>{html.escape(str(e)[:80])}</p></section>")); return
             self._send(200, "<!doctype html><meta charset=utf-8><meta http-equiv=refresh content='0;url=/dashboard?email=" + urllib.parse.quote(email) + "'>")
+        elif self.path == "/api/upgrade":   # 验证期「模拟支付成功」-> 真正开通(form-urlencoded 简单请求, 免 CORS 预检)
+            ln = int(self.headers.get("Content-Length", 0)); d = urllib.parse.parse_qs(self.rfile.read(ln).decode("utf-8"))
+            email = d.get("email", [""])[0].strip()
+            if not (email and "@" in email):
+                self._send(400, json.dumps({"ok": False, "error": "invalid_email"}), "application/json"); return
+            try:
+                set_tier(email, "paid")
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)[:80]}, ensure_ascii=False), "application/json"); return
+            self._send(200, json.dumps({"ok": True, "tier": "paid"}), "application/json")
         else:
             self._send(404, "404")
     def log_message(self, *a):

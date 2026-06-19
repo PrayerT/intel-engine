@@ -3,6 +3,7 @@ import { Check, X, ArrowLeft, ArrowRight } from '@phosphor-icons/react'
 import { Header } from '../components/Header'
 import { Reveal } from '../components/Reveal'
 import { PRICING, PRICE } from '../data/site'
+import { upgrade } from '../lib/api'
 
 function Val({ v }: { v: string | boolean }) {
   if (typeof v === 'boolean')
@@ -92,7 +93,11 @@ export function UpgradePage() {
                 </div>
                 <div className="flex-1">
                   <button
-                    onClick={() => nav('/dashboard?upgraded=1')}
+                    onClick={async () => {
+                      const email = typeof window !== 'undefined' ? window.localStorage.getItem('intelEmail') || '' : ''
+                      if (email) { try { await upgrade(email) } catch { /* 验证期容错: 失败也跳转, Dashboard 仍按后端真实 tier 渲染 */ } }
+                      nav('/dashboard?upgraded=1')
+                    }}
                     className="w-full inline-flex items-center justify-center gap-1.5 bg-brand text-white font-medium py-3 rounded-full transition-colors hover:bg-brandh cursor-pointer"
                   >
                     模拟支付成功 <ArrowRight size={15} weight="bold" />

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Header } from '../components/Header'
 import { IdentityBand } from '../components/IdentityBand'
@@ -68,6 +68,18 @@ export function Dashboard() {
       const t = setInterval(load, 6000)
       return () => clearInterval(t)
     }
+  }, [data, load])
+
+  // 付费版:关联/时间轴后台生成中,每 6s 轮询直到出现(最多 ~2 分钟,防无里程碑时空转)
+  const enrichPolls = useRef(0)
+  useEffect(() => {
+    if (!data?.exists || data.tier !== 'paid') return
+    const crawling = data.status === 'pending' || data.status === 'populating'
+    const enriching = !crawling && (data.intel?.length ?? 0) >= 2 && (!data.correlation || !data.timeline)
+    if (!enriching) { enrichPolls.current = 0; return }
+    if (enrichPolls.current >= 20) return
+    const t = setTimeout(() => { enrichPolls.current += 1; load() }, 6000)
+    return () => clearTimeout(t)
   }, [data, load])
 
   const tier: 'free' | 'paid' = data?.tier === 'paid' ? 'paid' : 'free'
