@@ -31,12 +31,14 @@ export function MonitorPulse({
   metrics = [],
   tier,
   onViewSources,
+  variant = 'full',
 }: {
   heartbeat?: HeartbeatData
   sources?: SourceItem[]
   metrics?: Metric[]
   tier: 'free' | 'paid'
   onViewSources?: () => void
+  variant?: 'full' | 'strip'
 }) {
   const hasSourceList = sources.length > 0
   // 有信源清单 → 按四阶聚合;否则退化用 heartbeat 的官方/权威两项
@@ -46,6 +48,36 @@ export function MonitorPulse({
         { key: 'official' as const, label: '官方', color: 'var(--color-toff)', n: heartbeat?.official ?? 0 },
         { key: 'authority' as const, label: '权威', color: 'var(--color-tauth)', n: heartbeat?.authoritative ?? 0 },
       ]
+
+  if (variant === 'strip') {
+    return (
+      <div className="bg-surface border border-line rounded-[12px] px-4 py-3 flex flex-wrap items-center gap-x-5 gap-y-2" style={{ boxShadow: 'var(--elev-1)' }}>
+        <span className="flex items-center gap-2 text-[12.5px]">
+          <span className="w-[7px] h-[7px] rounded-full bg-brand pulse-dot shrink-0" />
+          <b className="text-ink font-semibold">监测中</b>
+        </span>
+        {heartbeat && (
+          <span className="text-[12px] text-muted">
+            上次复爬 <span className="font-mono tabular-nums text-ink">{heartbeat.lastCrawl}</span>
+            {' · '}下次 ~<span className="font-mono tabular-nums text-ink">{heartbeat.next}</span>
+          </span>
+        )}
+        <span className="flex items-center gap-3 text-[12px]">
+          {tierCounts.map((t) => (
+            <span key={t.key} className="flex items-center gap-1.5 text-muted">
+              <span className="w-2 h-2 rounded-full shrink-0" style={{ background: t.color, border: '1px solid rgba(19,33,30,.10)' }} />
+              {t.label} <span className="font-mono tabular-nums text-ink">{t.n}</span>
+            </span>
+          ))}
+        </span>
+        {hasSourceList && (
+          <button onClick={onViewSources} className="ml-auto text-[12px] text-brand font-medium cursor-pointer hover:text-brandh">
+            查看全部 {sources.length} 个信源 →
+          </button>
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className="bg-surface border border-line rounded-[14px] p-[18px] h-full flex flex-col" style={{ boxShadow: 'var(--elev-1)' }}>
