@@ -80,8 +80,8 @@ def build(sub_id, topic):
             _save(sub_id, "correlation", c)
     if not get_analysis(sub_id, "timeline"):
         chrono = sorted(items, key=lambda x: x["date"] or _FAR)
-        t = timeline_items(topic, chrono)
-        if t and t.get("milestones"):
+        t = timeline_items(topic, chrono, datetime.date.today().isoformat())
+        if t and t.get("nodes"):
             _save(sub_id, "timeline", t)
 
 if __name__ == "__main__":

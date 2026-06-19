@@ -492,20 +492,35 @@ def correlate_items(topic, items):
         d["item_ids"] = ids
     return out
 
-_TIMELINE = ("你是跨境外贸情报分析师。下面是为卖家「{topic}」抓取的外贸情报, 已按时间先后排列(日期/标题/摘要)。\n"
-    "做【时间轴分析】: 提炼关键事件节点, 按时间重建该议题的演变脉络(每个节点: 日期 + 事件 + 一句话意义), "
-    "最后给一段'走势研判'(这个议题正往哪走、卖家该预期或提前准备什么)。合并重复事件, 只留真正的节点。\n"
-    '只输出 JSON: {{"milestones":[{{"date":"YYYY-MM-DD 或 YYYY-MM", "title":"事件", "significance":"一句话意义"}}], '
-    '"trajectory":"2-4句走势研判"}}\n'
+_TIMELINE = ("你是跨境外贸情报分析师, 服务卖家「{topic}」。今天是 {today}。下面是本批情报(序号 | 日期 | 标题 —— 摘要)。\n"
+    "做【未来决策时间轴】, 服务\"未来什么时候要准备\"。规则:\n"
+    "1. 每个节点尽量提取【生效日 effective_date】(该规则/政策实际开始执行的日期, YYYY-MM-DD 或 YYYY-MM); 情报没写明确生效日就【留空】, 不要猜。\n"
+    "2. status: effective=已生效/当前必须遵守; upcoming=尚未生效、需提前准备; trend=没有具体日期的结构性趋势判断。\n"
+    "3. significance 写成它驱动的【决策】: 已生效→现在是否合规/有无存量风险; 即将生效→何时启动准备、要不要排预算; 趋势→未来是否调整模式/渠道/供应链。\n"
+    "4. 不要编造情报里没有的日期或数字。\n"
+    "5. trend 类最多 3 条, 简短标注为研判; 合并重复事件, 只留真正节点。\n"
+    '只输出 JSON: {{"nodes":[{{"date":"事件日", "effective_date":"生效日或空", "title":"事件", "significance":"它驱动的决策", "status":"effective|upcoming|trend", "items":[序号]}}], '
+    '"trajectory":"2-4句总体走势研判"}}\n'
     "情报列表(按时间):\n{items}")
 
-def timeline_items(topic, items):
-    """时间轴: items 已按时间排序, 每条含 date(可空)/recency -> {milestones:[...], trajectory}。"""
+def timeline_items(topic, items, today=""):
+    """未来决策时间轴: items 已按时间排序 -> {nodes:[{date,effective_date,title,significance,status,items:[1起步],item_ids:[稳定id]}], trajectory}。
+    分层(已生效/即将生效/趋势)由下游在请求时按 effective_date vs 当天 计算, 缓存再老也新鲜。"""
+    used = items[:40]
     lines = []
-    for it in items[:40]:
+    for i, it in enumerate(used, 1):
         d = it["date"].isoformat() if it.get("date") else ((it.get("recency") or "")[:16])
-        lines.append(f"[{d}] {it.get('title','')} —— {(it.get('summary') or '')[:120]}")
-    return ask_json(_TIMELINE.format(topic=topic, items="\n".join(lines))) or {}
+        lines.append("[%d] (%s) %s —— %s" % (i, d, it.get("title", ""), (it.get("summary") or "")[:200]))
+    out = ask_json(_TIMELINE.format(topic=topic, today=today, items="\n".join(lines))) or {}
+    for n in (out.get("nodes") or []):
+        ids = []
+        for k in (n.get("items") or []):
+            if isinstance(k, int) and 1 <= k <= len(used):
+                iid = used[k - 1].get("item_id")
+                if iid:
+                    ids.append(iid)
+        n["item_ids"] = ids
+    return out
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@
 成本: 公开页只展示标题级预览(不耗摘要); 完整中文摘要仅在 Dashboard 命中条目上按需生成并缓存。
 设计: 深色情报终端风, 单一信号蓝强调色, 分隔线>卡片, 克制动效, 无 AI tell。
 """
-import os, sys, json, html, hashlib, sqlite3, urllib.parse, re, threading, mimetypes, time
+import os, sys, json, html, hashlib, sqlite3, urllib.parse, re, threading, mimetypes, time, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from engine import embed, cosine, MATCH_THRESHOLD, KNOWN_REGIONS, ensure_summary
@@ -432,18 +432,61 @@ def render_correlation(corr, fresh):
         parts.append(block + "</div>")
     return head + "".join(parts) + "</div>"
 
-def render_timeline(tl):
-    head = "<div class=panel><h4>◆ 政策时间轴</h4>"
-    if not tl or not tl.get("milestones"):
-        return head + "<div class=gen>时间轴生成中… 页面会自动刷新</div></div>"
-    parts = []
-    for m in (tl.get("milestones") or []):
-        parts.append("<div class=mile><span class=md>" + html.escape(str(m.get("date", ""))) + "</span>"
-                     + "<div><b>" + html.escape(m.get("title", "")) + "</b>"
-                     + "<div class=ms>" + html.escape(m.get("significance", "")) + "</div></div></div>")
-    traj = tl.get("trajectory", "")
+def _timeline_buckets(t, today):
+    """把 timeline 的 nodes 按 生效日 vs today 分到 已生效/即将生效/趋势 三层(请求时计算, 缓存再老也新鲜)。
+    生效日缺失时回退模型 status; 规则但无日期 -> 即将生效并标 pending(时点待确认)。"""
+    def norm(d):
+        d = (d or "").strip()
+        if len(d) == 7:                 # YYYY-MM -> YYYY-MM-01 便于比较
+            d = d + "-01"
+        return d[:10]
+    eff, up, tr = [], [], []
+    for n in (t.get("nodes") or []):
+        if n.get("status") == "trend":
+            tr.append({"title": n.get("title", ""), "significance": n.get("significance", "")})
+            continue
+        ed = norm(n.get("effective_date"))
+        node = {"date": ed, "title": n.get("title", ""), "significance": n.get("significance", ""),
+                "item_ids": n.get("item_ids") or [], "pending": False}
+        if ed:
+            (eff if ed <= today else up).append(node)
+        elif n.get("status") == "effective":
+            eff.append(node)
+        else:
+            node["pending"] = True
+            up.append(node)
+    return {"trajectory": t.get("trajectory", ""), "effective": eff, "upcoming": up, "trends": tr}
+
+def render_timeline(tl, fresh):
+    head = "<div class=panel><h4>◆ 未来要准备什么 · 政策日历</h4>"
+    if not tl or not tl.get("nodes"):
+        return head + "<div class=gen>政策日历生成中… 页面会自动刷新</div></div>"
+    tb = _timeline_buckets(tl, datetime.date.today().isoformat())
+    title_by_id = {it["item_id"]: (it["title"] or "") for it in fresh}
+    hstyle = "font-weight:600;font-size:11.5px;color:#7A857F;margin:8px 0 2px"
+    def rows(nodes):
+        out = ""
+        for n in nodes:
+            dt = n["date"] or ("时点待确认" if n.get("pending") else "")
+            linked = " · ".join(title_by_id[iid][:18] for iid in (n.get("item_ids") or []) if iid in title_by_id)
+            out += "<div class=mile><span class=md>" + html.escape(dt) + "</span><div><b>" + html.escape(n["title"]) + "</b>"
+            out += "<div class=ms>" + html.escape(n["significance"]) + "</div>"
+            if linked:
+                out += "<div class=tl2>依据：" + html.escape(linked) + "</div>"
+            out += "</div></div>"
+        return out
+    body = ""
+    if tb["effective"]:
+        body += "<div style='" + hstyle + "'>① 已生效 · 当前必须遵守</div>" + rows(tb["effective"])
+    if tb["upcoming"]:
+        body += "<div style='" + hstyle + "'>② 即将生效 · 需提前准备</div>" + rows(tb["upcoming"])
+    if tb["trends"]:
+        body += "<div style='" + hstyle + "'>③ 趋势研判 · 战略判断</div>"
+        for tr in tb["trends"]:
+            body += "<div class=mile><div><b>" + html.escape(tr["title"]) + "</b><div class=ms>" + html.escape(tr["significance"]) + "</div></div></div>"
+    traj = tb["trajectory"]
     tail = ("<div class=traj>走势研判：" + html.escape(traj) + "</div>") if traj else ""
-    return head + "".join(parts) + tail + "</div>"
+    return head + body + tail + "</div>"
 
 def _manage_aside(sub, email, regions, title="调整 / 重抓关键词", btn="更新并重抓"):
     cur_kw = " ".join(json.loads(sub["keywords"])) if sub["keywords"] else ""
@@ -497,7 +540,7 @@ def render_dashboard(email):
         corr = analysis.get_analysis(sub_id, "correlation")
         tl = analysis.get_analysis(sub_id, "timeline")
         body += render_correlation(corr, fresh)
-        body += render_timeline(tl)
+        body += render_timeline(tl, fresh)
     if fresh:
         cnt = f"{len(fresh)} 条 · 完整摘要" if paid else f"{len(fresh)} 条 · 标题级预览"
         body += f"<div class=sectitle><h2>你的专属情报</h2><span class=count>{cnt}</span></div><div class=feed>" + "".join(entry_html(it, show_summary=paid) for it in fresh) + "</div>"
@@ -616,21 +659,26 @@ def api_dashboard(email):
     heartbeat = {"lastCrawl": "今日", "next": "明日 09:00", "official": n_off, "authoritative": n_auth, "newCount": week_new}
     correlation = timeline = None
     if paid:
+        by_id = {it["id"]: it for it in intel}          # 按稳定 item_id 映射, 避免位置序号错配
+        def _links(item_ids, n=4):
+            return [{"label": (by_id[iid]["title"] or "")[:14], "to": iid}
+                    for iid in (item_ids or []) if iid in by_id][:n]
         c = analysis.get_analysis(sub_id, "correlation")
         if c and c.get("decisions"):
-            by_id = {it["id"]: it for it in intel}      # 按稳定 item_id 映射, 避免位置序号错配
             decisions = []
             for d in c["decisions"]:
-                links = [{"label": (by_id[iid]["title"] or "")[:14], "to": iid}
-                         for iid in (d.get("item_ids") or []) if iid in by_id][:4]
                 decisions.append({"theme": d.get("theme", ""), "judgment": d.get("judgment", ""),
                                   "impact": d.get("impact", ""), "priority": d.get("priority", "中"),
-                                  "action": d.get("action", ""), "links": links})
+                                  "action": d.get("action", ""), "links": _links(d.get("item_ids"))})
             correlation = {"conclusion": c.get("conclusion", ""), "decisions": decisions}
         t = analysis.get_analysis(sub_id, "timeline")
-        if t and t.get("milestones"):
-            timeline = {"milestones": [{"date": m.get("date", ""), "tier": 4, "title": m.get("title", ""), "sig": m.get("significance", "")} for m in t["milestones"]],
-                        "trajectory": t.get("trajectory", "")}
+        if t and t.get("nodes"):
+            tb = _timeline_buckets(t, datetime.date.today().isoformat())
+            def _layer(nodes):
+                return [{"date": x["date"], "title": x["title"], "significance": x["significance"],
+                         "pending": x["pending"], "links": _links(x.get("item_ids"), 3)} for x in nodes]
+            timeline = {"trajectory": tb["trajectory"], "effective": _layer(tb["effective"]),
+                        "upcoming": _layer(tb["upcoming"]), "trends": tb["trends"]}
     return {"exists": True, "email": email, "status": status, "tier": tier, "topic": topic,
             "regions": regions, "expandNote": expand_note, "expanded": expanded, "intel": intel,
             "sources": sources, "metrics": metrics, "heartbeat": heartbeat, "correlation": correlation, "timeline": timeline}
