@@ -413,14 +413,13 @@ def render_correlation(corr, fresh):
     head = "<div class=panel><h4>◆ 情报脉络 · 关联分析</h4>"
     if not corr or not corr.get("threads"):
         return head + "<div class=gen>关联分析生成中… 页面会自动刷新</div></div>"
-    titles = [(it["title"] or "") for it in fresh]
+    title_by_id = {it["item_id"]: (it["title"] or "") for it in fresh}   # 按稳定 item_id 映射, 避免位置序号错配
     parts = []
     ov = corr.get("overview", "")
     if ov:
         parts.append("<div class=intent style='margin-bottom:10px'>" + html.escape(ov) + "</div>")
     for t in (corr.get("threads") or []):
-        idxs = t.get("items") or []
-        linked = " · ".join(titles[i - 1][:18] for i in idxs if isinstance(i, int) and 1 <= i <= len(titles))
+        linked = " · ".join(title_by_id[iid][:18] for iid in (t.get("item_ids") or []) if iid in title_by_id)
         block = "<div class=thread><div class=tt>" + html.escape(t.get("theme", "")) + "</div>"
         block += "<div class=ti>" + html.escape(t.get("insight", "")) + "</div>"
         if linked:
@@ -614,10 +613,11 @@ def api_dashboard(email):
     if paid:
         c = analysis.get_analysis(sub_id, "correlation")
         if c and c.get("threads"):
+            by_id = {it["id"]: it for it in intel}      # 按稳定 item_id 映射, 避免位置序号错配
             threads = []
             for th in c["threads"]:
-                links = [{"label": (intel[idx]["title"] or "")[:14], "to": intel[idx]["id"]}
-                         for idx in (th.get("items") or [])[:4] if isinstance(idx, int) and 0 <= idx < len(intel)]
+                links = [{"label": (by_id[iid]["title"] or "")[:14], "to": iid}
+                         for iid in (th.get("item_ids") or []) if iid in by_id][:4]
                 threads.append({"theme": th.get("theme", ""), "insight": th.get("insight", ""), "tier": 3, "links": links})
             correlation = {"overview": c.get("overview", ""), "threads": threads}
         t = analysis.get_analysis(sub_id, "timeline")

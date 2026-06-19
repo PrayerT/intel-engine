@@ -458,7 +458,7 @@ def classify_sources(items, region=""):
 
 
 # ========== Phase B: 付费深度分析(关联 + 时间轴) ==========
-_CORRELATE = ("你是跨境外贸情报分析师。下面是为卖家「{topic}」抓取的一批墨西哥外贸情报(序号/日期/标题/摘要)。\n"
+_CORRELATE = ("你是跨境外贸情报分析师。下面是为卖家「{topic}」抓取的一批外贸情报(序号/日期/标题/摘要)。\n"
     "做【关联分析】: 把讲同一政策、同一事件链、或存在因果/递进关系的条目, 归并成几条'情报脉络'。"
     "每条脉络给出: 主题、它在讲什么 + 对跨境卖家的实际含义(2-3句)、涉及的条目序号。识别出因果与趋势, 不要只罗列。\n"
     '只输出 JSON: {{"overview":"一句话总览这批情报的整体态势", '
@@ -466,12 +466,23 @@ _CORRELATE = ("你是跨境外贸情报分析师。下面是为卖家「{topic}�
     "情报列表:\n{items}")
 
 def correlate_items(topic, items):
-    """关联分析: items=[{title,summary,recency}] -> {overview, threads:[{theme,insight,items:[idx]}]}。"""
+    """关联分析: items=[{title,summary,recency,item_id}] -> {overview, threads:[{theme,insight,items:[1起步序号],item_ids:[稳定id]}]}。
+    LLM 返回的是 1 起步序号; 这里翻译回稳定 item_id, 下游按 id 映射, 不受列表顺序/过滤差异影响。"""
+    used = items[:40]
     lines = [f"[{i}] ({(it.get('recency') or '')[:16]}) {it.get('title','')} —— {(it.get('summary') or '')[:120]}"
-             for i, it in enumerate(items[:40], 1)]
-    return ask_json(_CORRELATE.format(topic=topic, items="\n".join(lines))) or {}
+             for i, it in enumerate(used, 1)]
+    out = ask_json(_CORRELATE.format(topic=topic, items="\n".join(lines))) or {}
+    for th in (out.get("threads") or []):
+        ids = []
+        for n in (th.get("items") or []):
+            if isinstance(n, int) and 1 <= n <= len(used):
+                iid = used[n - 1].get("item_id")
+                if iid:
+                    ids.append(iid)
+        th["item_ids"] = ids
+    return out
 
-_TIMELINE = ("你是跨境外贸情报分析师。下面是为卖家「{topic}」抓取的墨西哥外贸情报, 已按时间先后排列(日期/标题/摘要)。\n"
+_TIMELINE = ("你是跨境外贸情报分析师。下面是为卖家「{topic}」抓取的外贸情报, 已按时间先后排列(日期/标题/摘要)。\n"
     "做【时间轴分析】: 提炼关键事件节点, 按时间重建该议题的演变脉络(每个节点: 日期 + 事件 + 一句话意义), "
     "最后给一段'走势研判'(这个议题正往哪走、卖家该预期或提前准备什么)。合并重复事件, 只留真正的节点。\n"
     '只输出 JSON: {{"milestones":[{{"date":"YYYY-MM-DD 或 YYYY-MM", "title":"事件", "significance":"一句话意义"}}], '
