@@ -5,8 +5,7 @@ import { Footer } from '../components/Footer'
 import { Reveal } from '../components/Reveal'
 import { HeroShot } from '../components/HeroShot'
 import { STEPS, EXPANSION, PRICE } from '../data/site'
-import { MILESTONES } from '../data/demo'
-import { TIER } from '../lib/tier'
+import { TL_EFFECTIVE, TL_UPCOMING } from '../data/demo'
 
 /* ---- 各 step 的配套视觉(克制,呼应 hero 的产品照语言) ---- */
 
@@ -54,7 +53,7 @@ function TierVisual() {
 }
 
 function TimelineVisual() {
-  const items = MILESTONES.slice(0, 4)
+  const items = [...TL_EFFECTIVE, ...TL_UPCOMING].slice(0, 4)
   return (
     <div className="rounded-[20px] bg-surface p-6 w-full max-w-[400px]" style={{ boxShadow: 'rgba(29,29,31,.07) 0 24px 60px' }}>
       <div className="flex items-center gap-2 font-mono text-[11px] text-brand mb-5">
@@ -65,7 +64,7 @@ function TimelineVisual() {
         <span className="absolute left-[3px] top-1 bottom-1 w-px bg-line" />
         {items.map((m) => (
           <div key={m.date} className="relative pb-4 last:pb-0">
-            <span className="absolute -left-5 top-1 w-2 h-2 rounded-full" style={{ background: TIER[m.tier].color }} />
+            <span className="absolute -left-5 top-1 w-2 h-2 rounded-full" style={{ background: 'var(--color-brand)' }} />
             <div className="font-mono text-[11px] text-faint tabular-nums">{m.date}</div>
             <div className="text-[13px] font-medium text-ink leading-snug">{m.title}</div>
           </div>

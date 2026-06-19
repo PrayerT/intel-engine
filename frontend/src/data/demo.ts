@@ -1,4 +1,4 @@
-import type { Intel, Thread, Milestone, Metric } from '../types'
+import type { Intel, Decision, TimelineNode, TimelineTrend, Metric } from '../types'
 
 export const SUB = { topic: '墨西哥 · 鞋类 关税', email: 'demo@test.com' }
 
@@ -11,36 +11,66 @@ export const METRICS: Metric[] = [
 
 export const HEARTBEAT = { lastCrawl: '12 分钟前', next: '3h', official: 5, authoritative: 6, newCount: 6 }
 
-export const OVERVIEW =
-  '墨西哥对华鞋类发起反倾销+反补贴,叠加 2026 新关税与电商进口税,系统性抬高对华鞋类进口成本,正推动「本地组装替代成品进口」。'
+export const CONCLUSION =
+  '本批情报显示对华鞋类进口成本被系统性抬高,最该先动的是核算现有成品鞋进口的落地成本与报价;本地组装替代与新关税体系属中期布局。'
 
-export const THREADS: Thread[] = [
+export const DECISIONS: Decision[] = [
   {
     theme: '对华鞋类反倾销/反补贴税',
-    insight: '2025年9月起每双 0.54–22.50 美元、为期五年,低于 22.58 美元/双参考价者适用。',
-    tier: 4,
+    judgment: '2025年9月起对华鞋类加征反倾销+反补贴税,每双 0.54–22.50 美元、为期五年,低于 22.58 美元/双参考价者适用。',
+    impact: '直接抬高成品鞋进口落地成本',
+    priority: '高',
+    action: '若你有在途或计划进口的对华成品鞋,则建议立即按参考价测算加税后的落地成本与毛利,评估是否调整报价或切换货源。',
     links: [{ label: '反倾销终裁', to: 'e1' }, { label: '商会回应', to: 'e5' }],
   },
   {
-    theme: '进口暴跌 · 生产模式转变',
-    insight: '2026年1-2月成品鞋进口同比 -62%,鞋类零部件进口 +104% → 本地组装替代成品进口。',
-    tier: 3,
-    links: [{ label: '进口数据', to: 'e3' }],
+    theme: '2026 新关税体系',
+    judgment: '对无自贸协定国家最高 50% 关税,涵盖 17 类(含鞋/纺织/汽车/玩具)。',
+    impact: '影响无 FTA 产地的整体进口成本',
+    priority: '中高',
+    action: '若你的供应链依赖无自贸协定国家,则建议核对产品归类是否落在 17 类内,并评估产地切换或本地组装的可行性。',
+    links: [{ label: '关税清单', to: 'e2' }],
   },
   {
-    theme: '2026 新关税体系',
-    insight: '对无自贸协定国家最高 50% 关税,涵盖 17 类(含鞋/纺织/汽车/玩具)。',
-    tier: 4,
+    theme: '进口暴跌 · 生产模式转变',
+    judgment: '2026年1-2月成品鞋进口同比 -62%,鞋类零部件进口 +104%,显示本地组装正替代成品进口。',
+    impact: '影响中长期货源与履约模式',
+    priority: '中',
+    action: '若你以成品进口为主,则建议评估本地组装/半成品进口路径,纳入未来供应链规划。',
+    links: [{ label: '进口数据', to: 'e3' }],
+  },
+]
+
+export const TL_EFFECTIVE: TimelineNode[] = [
+  {
+    date: '2025-09-03',
+    title: '对华鞋类反倾销定额税生效',
+    significance: '现行必须遵守:每双 0.54–22.50 美元,核对在售/在途成品鞋是否已按新税成本核价。',
+    links: [{ label: '反倾销终裁', to: 'e1' }],
+  },
+  {
+    date: '2026-01-01',
+    title: '2026 新关税体系生效',
+    significance: '无 FTA 国家进口成本阶梯上升,确认产品归类与现有报价是否已覆盖加征成本。',
     links: [{ label: '关税清单', to: 'e2' }],
   },
 ]
 
-export const MILESTONES: Milestone[] = [
-  { date: '2025-08-28', tier: 4, title: '暂停成品鞋临时进口(IMMEX)', sig: '关闭低价绕道通道,预热反倾销终裁。' },
-  { date: '2025-09-03', tier: 4, title: '反倾销终裁 · DOF 公布定额税', sig: '每双 0.54–22.50 美元,五年有效。' },
-  { date: '2025-12-29', tier: 4, title: '公布 2026 最高 50% 关税清单', sig: 'LIGIE 修订,17 类商品含鞋。' },
-  { date: '2026-01-01', tier: 4, title: '新关税体系生效', sig: '无 TLC 国家进口成本阶梯式上升。' },
-  { date: '2026-04-23', tier: 3, title: '关税致鞋类进口同比减半', sig: '市场转向本地组装与近岸供应。' },
+export const TL_UPCOMING: TimelineNode[] = [
+  {
+    date: '2026-07',
+    title: '电商进口税细则拟落地',
+    significance: '即将生效:测算小额包裹税负变化对 DTC 履约毛利的影响,提前排预算。',
+    links: [{ label: '进口数据', to: 'e3' }],
+    pending: true,
+  },
+]
+
+export const TL_TRENDS: TimelineTrend[] = [
+  {
+    title: '本地组装替代成品进口',
+    significance: '成品鞋进口腰斩、零部件进口翻倍,未来 6–12 个月评估近岸/本地组装是否更优。',
+  },
 ]
 
 export const TRAJECTORY =

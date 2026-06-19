@@ -1,4 +1,4 @@
-import type { Intel, Thread, Milestone, Metric } from '../types'
+import type { Intel, Decision, TimelineNode, TimelineTrend, Metric } from '../types'
 import type { SourceItem } from '../data/demo'
 
 /** 后端 API base:生产由 VITE_API_BASE 注入(指向 intel-api 域名),开发留空走 vite 代理。 */
@@ -25,8 +25,8 @@ export interface DashboardData {
   sources?: SourceItem[]
   metrics?: Metric[]
   heartbeat?: HeartbeatData
-  correlation?: { overview: string; threads: Thread[] } | null
-  timeline?: { milestones: Milestone[]; trajectory: string } | null
+  correlation?: { conclusion: string; decisions: Decision[] } | null
+  timeline?: { trajectory: string; effective: TimelineNode[]; upcoming: TimelineNode[]; trends: TimelineTrend[] } | null
 }
 
 /** 拉取某邮箱订阅的真实 Dashboard 数据。 */
