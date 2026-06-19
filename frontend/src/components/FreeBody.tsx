@@ -32,7 +32,7 @@ export function FreeBody({
 
       {onQuad && <PriorityHeatmap intel={intel} active={quad} onSelect={onQuad} />}
 
-      <div>
+      <div id="feed" style={{ scrollMarginTop: '70px' }}>
         <div className="flex items-center justify-between border-b border-line pb-2 mb-1">
           <span className="text-[13px] font-semibold">情报流 · 标题级预览</span>
           <span className="font-mono text-[12px] text-faint tabular-nums">{shown.length} 条</span>

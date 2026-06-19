@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CorrelationPanel } from './CorrelationPanel'
 import { TimelinePanel } from './TimelinePanel'
 import { PriorityHeatmap } from './PriorityHeatmap'
@@ -48,12 +48,18 @@ export function PaidBody({
   }, [sort, filter, shown])
   const visible = expanded ? list : list.slice(0, FEED_PREVIEW)
 
+  useEffect(() => {
+    if (!hl) return
+    const el = document.getElementById(hl)
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    const t = setTimeout(() => setHl(null), 1600)
+    return () => clearTimeout(t)
+  }, [hl])
+
   const onGo = (id: string) => {
     setFilter('all')
     setExpanded(true)
     setHl(id)
-    setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0)
-    setTimeout(() => setHl(null), 1600)
   }
 
   return (
@@ -79,7 +85,7 @@ export function PaidBody({
         <div className="flex items-center gap-2 text-[12.5px]">
           <span className="text-muted">筛选:</span>
           <span className="inline-flex items-center gap-2 rounded-full px-3 py-1 font-medium" style={{ background: 'rgba(23,107,92,.08)', color: 'var(--color-brand)' }}>
-            {quad} · {list.length} 条
+            {quad} · {shown.length} 条
             <button onClick={() => onQuad?.(null)} className="cursor-pointer hover:opacity-70" aria-label="清除筛选">✕</button>
           </span>
         </div>
