@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react'
 import { CorrelationPanel } from './CorrelationPanel'
 import { TimelinePanel } from './TimelinePanel'
+import { PriorityHeatmap } from './PriorityHeatmap'
 import { ControlBar } from './ControlBar'
 import type { SortKey, FilterKey } from './ControlBar'
 import { IntelEntry } from './IntelEntry'
 import { INTEL } from '../data/demo'
-import type { Intel, Thread, Milestone } from '../types'
+import type { Intel, Decision, TimelineNode, TimelineTrend, Quadrant } from '../types'
+
+const FEED_PREVIEW = 8
 
 function Pending({ title, note }: { title: string; note: string }) {
   return (
@@ -18,52 +21,83 @@ function Pending({ title, note }: { title: string; note: string }) {
   )
 }
 
-/** 付费视图主体:关联 ∥ 时间轴 + 控制条 + 完整摘要 feed。 */
+/** 付费视图主体:③ 决策 ∥ 政策日历(响应式) → ④ 四象限分诊 → ⑤ 情报流(证据)。
+ * onGo(依据→滚 feed)闭环维持组件内部,不上提。 */
 export function PaidBody({
   intel = INTEL,
   correlation,
   timeline,
+  quad = null,
+  onQuad,
 }: {
   intel?: Intel[]
-  correlation?: { overview: string; threads: Thread[] } | null
-  timeline?: { milestones: Milestone[]; trajectory: string } | null
+  correlation?: { conclusion: string; decisions: Decision[] } | null
+  timeline?: { trajectory: string; effective: TimelineNode[]; upcoming: TimelineNode[]; trends: TimelineTrend[] } | null
+  quad?: Quadrant | null
+  onQuad?: (q: Quadrant | null) => void
 }) {
   const [sort, setSort] = useState<SortKey>('age')
   const [filter, setFilter] = useState<FilterKey>('all')
   const [hl, setHl] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState(false)
 
+  const shown = useMemo(() => (quad ? intel.filter((it) => it.quadrant === quad) : intel), [intel, quad])
   const list = useMemo(() => {
-    const arr = intel.filter((it) => filter === 'all' || it.tier >= 3)
+    const arr = shown.filter((it) => filter === 'all' || it.tier >= 3)
     return [...arr].sort((a, b) => (sort === 'age' ? a.ageDays - b.ageDays : b.tier - a.tier))
-  }, [sort, filter, intel])
+  }, [sort, filter, shown])
+  const visible = expanded ? list : list.slice(0, FEED_PREVIEW)
 
   const onGo = (id: string) => {
     setFilter('all')
+    setExpanded(true)
     setHl(id)
     setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0)
     setTimeout(() => setHl(null), 1600)
   }
 
   return (
-    <>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-        {correlation ? (
-          <CorrelationPanel onGo={onGo} overview={correlation.overview} threads={correlation.threads} />
-        ) : (
-          <Pending title="情报脉络 · 关联分析" note="AI 正在生成跨源关联分析,约 1–2 分钟…本页稍后自动更新。" />
-        )}
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div id="decisions" style={{ scrollMarginTop: '70px' }}>
+          {correlation ? (
+            <CorrelationPanel onGo={onGo} conclusion={correlation.conclusion} decisions={correlation.decisions} />
+          ) : (
+            <Pending title="现在该做什么 · 当前风险与动作" note="AI 正在生成当前决策分析,约 1–2 分钟…本页稍后自动更新。" />
+          )}
+        </div>
         {timeline ? (
-          <TimelinePanel milestones={timeline.milestones} trajectory={timeline.trajectory} />
+          <TimelinePanel onGo={onGo} trajectory={timeline.trajectory} effective={timeline.effective} upcoming={timeline.upcoming} trends={timeline.trends} />
         ) : (
-          <Pending title="政策时间轴" note="AI 正在梳理政策时间轴,约 1–2 分钟…本页稍后自动更新。" />
+          <Pending title="未来要准备什么 · 政策日历" note="AI 正在生成未来决策时间轴,约 1–2 分钟…本页稍后自动更新。" />
         )}
       </div>
-      <ControlBar sort={sort} setSort={setSort} filter={filter} setFilter={setFilter} count={list.length} />
-      <div>
-        {list.map((it) => (
-          <IntelEntry key={it.id} it={it} highlighted={hl === it.id} />
-        ))}
+
+      {onQuad && <PriorityHeatmap intel={intel} active={quad} onSelect={onQuad} />}
+
+      {quad && (
+        <div className="flex items-center gap-2 text-[12.5px]">
+          <span className="text-muted">筛选:</span>
+          <span className="inline-flex items-center gap-2 rounded-full px-3 py-1 font-medium" style={{ background: 'rgba(23,107,92,.08)', color: 'var(--color-brand)' }}>
+            {quad} · {list.length} 条
+            <button onClick={() => onQuad?.(null)} className="cursor-pointer hover:opacity-70" aria-label="清除筛选">✕</button>
+          </span>
+        </div>
+      )}
+
+      <div id="feed" style={{ scrollMarginTop: '70px' }}>
+        <ControlBar sort={sort} setSort={setSort} filter={filter} setFilter={setFilter} count={list.length} />
+        <div>
+          {visible.map((it) => (
+            <IntelEntry key={it.id} it={it} highlighted={hl === it.id} />
+          ))}
+        </div>
+        {list.length > FEED_PREVIEW && (
+          <button onClick={() => setExpanded((v) => !v)} className="mt-2 w-full text-center text-[12.5px] text-brand font-medium cursor-pointer py-2 border border-line rounded-[10px] hover:border-brand">
+            {expanded ? '收起' : `展开全部 ${list.length} 条 ▾`}
+          </button>
+        )}
       </div>
-    </>
+    </div>
   )
 }

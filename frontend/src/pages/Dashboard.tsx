@@ -2,9 +2,8 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Header } from '../components/Header'
 import { IdentityBand } from '../components/IdentityBand'
-import { TodayBriefing } from '../components/TodayBriefing'
+import { DecisionHero } from '../components/DecisionHero'
 import { MonitorPulse } from '../components/MonitorPulse'
-import { PriorityHeatmap } from '../components/PriorityHeatmap'
 import { PaidBody } from '../components/PaidBody'
 import { FreeBody } from '../components/FreeBody'
 import { SourcePanel } from '../components/SourcePanel'
@@ -87,7 +86,6 @@ export function Dashboard() {
   const ready = data?.exists && !populating
   const intelAll = data?.intel || []
   const hasIntel = intelAll.length > 0
-  const shown = quad ? intelAll.filter((it) => it.quadrant === quad) : intelAll   // 象限筛选后的情报流
   const customizeHref = '/customize?email=' + encodeURIComponent(data?.email || email)
 
   const goFeed = () => scrollTo('feed')
@@ -122,43 +120,25 @@ export function Dashboard() {
 
             {hasIntel ? (
               <div className="space-y-7 pb-16">
-                {/* ② 今日要点 hero */}
-                <TodayBriefing intel={intelAll} newCount={data.heartbeat?.newCount || 0} onSelect={setQuad} onJump={goFeed} />
+                {/* ② 今日决策 hero */}
+                <DecisionHero
+                  correlation={data.correlation ?? null}
+                  intel={intelAll}
+                  newCount={data.heartbeat?.newCount || 0}
+                  onSelect={setQuad}
+                  onJumpDecisions={() => scrollTo('decisions')}
+                  onJumpFeed={goFeed}
+                />
 
-                {/* ③ 分诊 + 脉搏 */}
-                <div className="grid grid-cols-1 lg:grid-cols-[1fr_minmax(300px,360px)] gap-6 items-stretch">
-                  <PriorityHeatmap intel={intelAll} active={quad} onSelect={setQuad} />
-                  <MonitorPulse heartbeat={data.heartbeat} sources={data.sources} metrics={data.metrics} tier={tier} onViewSources={goSources} />
-                </div>
+                {/* ③④⑤ 决策∥日历 + 四象限 + 情报流(同屏,onGo 闭环内置) */}
+                {tier === 'paid'
+                  ? <PaidBody intel={intelAll} correlation={data.correlation} timeline={data.timeline} quad={quad} onQuad={setQuad} />
+                  : <FreeBody intel={intelAll} quad={quad} onQuad={setQuad} />}
 
-                {/* 当前筛选态 */}
-                {quad && (
-                  <div className="flex items-center gap-2 text-[12.5px]">
-                    <span className="text-muted">筛选:</span>
-                    <span className="inline-flex items-center gap-2 rounded-full px-3 py-1 font-medium" style={{ background: 'rgba(23,107,92,.08)', color: 'var(--color-brand)' }}>
-                      {quad} · {shown.length} 条
-                      <button onClick={() => setQuad(null)} className="cursor-pointer hover:opacity-70" aria-label="清除筛选">✕</button>
-                    </span>
-                  </div>
-                )}
-
-                {/* ④ 分析 + ⑤ 情报流 */}
-                <div id="feed" style={{ scrollMarginTop: '70px' }}>
-                  {tier === 'paid'
-                    ? <PaidBody intel={shown} correlation={data.correlation} timeline={data.timeline} />
-                    : <FreeBody intel={shown} />}
-                </div>
-
-                {/* ⑥ 信源全景 + 需求管理 */}
-                <div id="sources" style={{ scrollMarginTop: '70px' }} className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-6 items-start">
-                  <SourcePanel sources={data.sources || []} title="监测信源 · 全部" />
-                  <div className="bg-surface border border-line rounded-[14px] p-4" style={{ boxShadow: 'var(--elev-1)' }}>
-                    <h4 className="font-disp text-[13px] font-semibold mb-2">管理我的需求</h4>
-                    <p className="text-[12px] text-muted mb-3 leading-relaxed">增删需求句、查看关键词网络,保存后自动重新发现信源并抓取。</p>
-                    <a href={customizeHref} className="block text-center font-semibold py-2.5 border border-line bg-surface text-ink rounded-[10px] cursor-pointer active:translate-y-px hover:border-brand">
-                      管理我的需求 →
-                    </a>
-                  </div>
+                {/* ⑥ 页脚:监测细条 ∥ 信源折叠(按需) */}
+                <div id="sources" style={{ scrollMarginTop: '70px' }} className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                  <MonitorPulse variant="strip" heartbeat={data.heartbeat} sources={data.sources} metrics={data.metrics} tier={tier} onViewSources={goSources} />
+                  <SourcePanel sources={data.sources || []} title="监测信源 · 全部" collapsible />
                 </div>
               </div>
             ) : (
