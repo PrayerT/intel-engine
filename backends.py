@@ -458,28 +458,38 @@ def classify_sources(items, region=""):
 
 
 # ========== Phase B: 付费深度分析(关联 + 时间轴) ==========
-_CORRELATE = ("你是跨境外贸情报分析师。下面是为卖家「{topic}」抓取的一批外贸情报(序号/日期/标题/摘要)。\n"
-    "做【关联分析】: 把讲同一政策、同一事件链、或存在因果/递进关系的条目, 归并成几条'情报脉络'。"
-    "每条脉络给出: 主题、它在讲什么 + 对跨境卖家的实际含义(2-3句)、涉及的条目序号。识别出因果与趋势, 不要只罗列。\n"
-    '只输出 JSON: {{"overview":"一句话总览这批情报的整体态势", '
-    '"threads":[{{"theme":"脉络主题", "insight":"在讲什么+对卖家含义", "items":[序号,序号]}}]}}\n'
+_CORRELATE = ("你是跨境外贸情报分析师, 服务卖家「{topic}」。下面是本批抓取的情报(序号 | 时效 | 信源 | 标签 | 标题 —— 摘要 || so_what)。\n"
+    "做【当前决策分析】, 回答\"今天要不要动、先动哪里\"。规则:\n"
+    "1. 关联依据是【同一个经营动作】: 把'需要一起处理'的情报归到一条决策项, 而不是'话题相似'就堆一起。\n"
+    "2. 每条决策项: 决策主题、当前判断(基于情报事实)、影响的业务环节/对象、处理优先级、建议动作。\n"
+    "3. 【建议动作必须用条件句】: 系统不知道用户实际在售SKU与合规现状, 写'若…则建议…', 不要命令式断言。\n"
+    "4. 【优先级要有依据】: 综合 信源权威度(官方>权威>地方>自媒体)、时效紧迫、是否临近生效, 取 高/中高/中/低。\n"
+    "5. judgment/impact 只陈述情报事实; action 是据此推断建议。不要编造情报里没有的数字或日期。\n"
+    "6. 优先把【因果链】和【风险】单独成条, 别让'同主题归堆'淹没真正要紧的动作。\n"
+    '只输出 JSON: {{"conclusion":"2-3句总体决策结论: 本批最该先动什么、风险集中在哪", '
+    '"decisions":[{{"theme":"决策主题", "judgment":"当前判断", "impact":"影响对象/环节", "priority":"高|中高|中|低", "action":"若…则建议…的条件句", "items":[序号]}}]}}\n'
     "情报列表:\n{items}")
 
 def correlate_items(topic, items):
-    """关联分析: items=[{title,summary,recency,item_id}] -> {overview, threads:[{theme,insight,items:[1起步序号],item_ids:[稳定id]}]}。
-    LLM 返回的是 1 起步序号; 这里翻译回稳定 item_id, 下游按 id 映射, 不受列表顺序/过滤差异影响。"""
+    """当前决策分析(动作化): items=[{title,summary,recency,source,tags,so_what,item_id}]
+    -> {conclusion, decisions:[{theme,judgment,impact,priority,action,items:[1起步序号],item_ids:[稳定id]}]}。
+    LLM 返回 1 起步序号; 这里翻译回稳定 item_id, 下游按 id 映射, 不受列表顺序/过滤差异影响。"""
     used = items[:40]
-    lines = [f"[{i}] ({(it.get('recency') or '')[:16]}) {it.get('title','')} —— {(it.get('summary') or '')[:120]}"
-             for i, it in enumerate(used, 1)]
+    lines = []
+    for i, it in enumerate(used, 1):
+        sw = (" || so_what: " + (it.get("so_what") or "")[:80]) if it.get("so_what") else ""
+        lines.append("[%d] (%s | %s | %s) %s —— %s%s" % (
+            i, (it.get("recency") or "")[:16], it.get("source", ""), (it.get("tags") or "")[:40],
+            it.get("title", ""), (it.get("summary") or "")[:220], sw))
     out = ask_json(_CORRELATE.format(topic=topic, items="\n".join(lines))) or {}
-    for th in (out.get("threads") or []):
+    for d in (out.get("decisions") or []):
         ids = []
-        for n in (th.get("items") or []):
+        for n in (d.get("items") or []):
             if isinstance(n, int) and 1 <= n <= len(used):
                 iid = used[n - 1].get("item_id")
                 if iid:
                     ids.append(iid)
-        th["item_ids"] = ids
+        d["item_ids"] = ids
     return out
 
 _TIMELINE = ("你是跨境外贸情报分析师。下面是为卖家「{topic}」抓取的外贸情报, 已按时间先后排列(日期/标题/摘要)。\n"

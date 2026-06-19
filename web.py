@@ -410,20 +410,25 @@ def upgrade_cta():
             "<p class=note>开通请联系运营（验证期手动开通）</p></section>")
 
 def render_correlation(corr, fresh):
-    head = "<div class=panel><h4>◆ 情报脉络 · 关联分析</h4>"
-    if not corr or not corr.get("threads"):
-        return head + "<div class=gen>关联分析生成中… 页面会自动刷新</div></div>"
+    head = "<div class=panel><h4>◆ 现在该做什么 · 当前风险与动作</h4>"
+    if not corr or not corr.get("decisions"):
+        return head + "<div class=gen>当前决策分析生成中… 页面会自动刷新</div></div>"
     title_by_id = {it["item_id"]: (it["title"] or "") for it in fresh}   # 按稳定 item_id 映射, 避免位置序号错配
     parts = []
-    ov = corr.get("overview", "")
-    if ov:
-        parts.append("<div class=intent style='margin-bottom:10px'>" + html.escape(ov) + "</div>")
-    for t in (corr.get("threads") or []):
-        linked = " · ".join(title_by_id[iid][:18] for iid in (t.get("item_ids") or []) if iid in title_by_id)
-        block = "<div class=thread><div class=tt>" + html.escape(t.get("theme", "")) + "</div>"
-        block += "<div class=ti>" + html.escape(t.get("insight", "")) + "</div>"
+    cc = corr.get("conclusion", "")
+    if cc:
+        parts.append("<div class=intent style='margin-bottom:10px'>" + html.escape(cc) + "</div>")
+    order = {"高": 0, "中高": 1, "中": 2, "低": 3}
+    for d in sorted(corr.get("decisions") or [], key=lambda x: order.get(x.get("priority", ""), 9)):
+        linked = " · ".join(title_by_id[iid][:18] for iid in (d.get("item_ids") or []) if iid in title_by_id)
+        block = "<div class=thread><div class=tt>[" + html.escape(d.get("priority", "")) + "] " + html.escape(d.get("theme", "")) + "</div>"
+        block += "<div class=ti>" + html.escape(d.get("judgment", "")) + "</div>"
+        if d.get("impact"):
+            block += "<div class=ti style='color:#7A857F'>影响：" + html.escape(d.get("impact", "")) + "</div>"
+        if d.get("action"):
+            block += "<div class=ti><b>建议动作：</b>" + html.escape(d.get("action", "")) + "</div>"
         if linked:
-            block += "<div class=tl2>关联：" + html.escape(linked) + "</div>"
+            block += "<div class=tl2>依据：" + html.escape(linked) + "</div>"
         parts.append(block + "</div>")
     return head + "".join(parts) + "</div>"
 
@@ -612,14 +617,16 @@ def api_dashboard(email):
     correlation = timeline = None
     if paid:
         c = analysis.get_analysis(sub_id, "correlation")
-        if c and c.get("threads"):
+        if c and c.get("decisions"):
             by_id = {it["id"]: it for it in intel}      # 按稳定 item_id 映射, 避免位置序号错配
-            threads = []
-            for th in c["threads"]:
+            decisions = []
+            for d in c["decisions"]:
                 links = [{"label": (by_id[iid]["title"] or "")[:14], "to": iid}
-                         for iid in (th.get("item_ids") or []) if iid in by_id][:4]
-                threads.append({"theme": th.get("theme", ""), "insight": th.get("insight", ""), "tier": 3, "links": links})
-            correlation = {"overview": c.get("overview", ""), "threads": threads}
+                         for iid in (d.get("item_ids") or []) if iid in by_id][:4]
+                decisions.append({"theme": d.get("theme", ""), "judgment": d.get("judgment", ""),
+                                  "impact": d.get("impact", ""), "priority": d.get("priority", "中"),
+                                  "action": d.get("action", ""), "links": links})
+            correlation = {"conclusion": c.get("conclusion", ""), "decisions": decisions}
         t = analysis.get_analysis(sub_id, "timeline")
         if t and t.get("milestones"):
             timeline = {"milestones": [{"date": m.get("date", ""), "tier": 4, "title": m.get("title", ""), "sig": m.get("significance", "")} for m in t["milestones"]],

@@ -38,10 +38,11 @@ def _items_for_sub(sub_id):
     c = sqlite3.connect(SUBS); ids = [r[0] for r in c.execute("SELECT item_id FROM sub_items WHERE sub_id=? ORDER BY rowid DESC", (sub_id,))]; c.close()
     r = sqlite3.connect(RADAR); out = []
     for iid in ids:
-        row = r.execute("SELECT title,summary,recency,source_name FROM items WHERE item_id=?", (iid,)).fetchone()
+        row = r.execute("SELECT title,summary,recency,source_name,so_what,tags FROM items WHERE item_id=?", (iid,)).fetchone()
         if row:
             out.append({"item_id": iid, "title": row[0], "summary": row[1], "recency": row[2],
-                        "source": row[3], "date": parse_date(row[2])})
+                        "source": row[3], "date": parse_date(row[2]),
+                        "so_what": row[4] or "", "tags": row[5] or ""})
     r.close()
     return out
 
@@ -75,7 +76,7 @@ def build(sub_id, topic):
         return
     if not get_analysis(sub_id, "correlation"):
         c = correlate_items(topic, items)
-        if c and c.get("threads"):
+        if c and c.get("decisions"):
             _save(sub_id, "correlation", c)
     if not get_analysis(sub_id, "timeline"):
         chrono = sorted(items, key=lambda x: x["date"] or _FAR)
