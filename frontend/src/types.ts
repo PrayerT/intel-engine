@@ -15,6 +15,7 @@ export interface Intel {
   fact: string
   summary: string
   source: string
+  url?: string   // 原文链接(后端 source_url);可空,空时条目不可点
 }
 
 export interface Thread {

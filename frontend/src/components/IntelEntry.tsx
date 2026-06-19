@@ -1,6 +1,14 @@
+import type { CSSProperties } from 'react'
 import { ArrowUpRight, Lock } from '@phosphor-icons/react'
-import type { Intel } from '../types'
+import type { Intel, Quadrant } from '../types'
 import { TrustMeter } from './TrustMeter'
+
+/** 象限色点:重要紧急=实心 / 重要不紧急=描边 / 其余=faint。 */
+function quadDotStyle(q?: Quadrant | ''): CSSProperties {
+  if (q === '重要紧急') return { background: 'var(--color-brand)' }
+  if (q === '重要不紧急') return { background: 'transparent', boxShadow: 'inset 0 0 0 1.5px var(--color-brand)' }
+  return { background: 'var(--color-faint)' }
+}
 
 /** 情报条目 row。free=true → 标题级(隐藏完整摘要,显示解锁)。 */
 export function IntelEntry({
@@ -18,6 +26,9 @@ export function IntelEntry({
       className={`py-4 border-b border-line transition-colors duration-300 ${highlighted ? 'bg-[rgba(23,107,92,.08)]' : ''}`}
     >
       <div className="flex items-center gap-3 mb-[7px]">
+        {it.quadrant && (
+          <span className="w-[7px] h-[7px] rounded-full shrink-0" title={it.quadrant} style={quadDotStyle(it.quadrant)} />
+        )}
         <span className="text-[11px] text-muted bg-canvas border border-line rounded-[6px] px-[7px] py-0.5">{it.cat}</span>
         <TrustMeter tier={it.tier} />
         {it.isNew && (
@@ -28,7 +39,11 @@ export function IntelEntry({
         <span className="font-mono text-[11px] text-faint ml-auto tabular-nums">{it.ageLabel}</span>
       </div>
       <h3 className="text-[15.5px] font-semibold tracking-tight leading-snug mb-1.5">
-        <a href="#" className="text-ink hover:text-brand">{it.title}</a>
+        {it.url ? (
+          <a href={it.url} target="_blank" rel="noopener noreferrer" className="text-ink hover:text-brand">{it.title}</a>
+        ) : (
+          <span className="text-ink">{it.title}</span>
+        )}
       </h3>
       <div className="text-[12.5px] text-brand font-medium mb-1.5">关键事实:{it.fact}</div>
       {!free && <p className="text-[13px] text-muted max-w-[64ch]">{it.summary}</p>}
@@ -40,9 +55,15 @@ export function IntelEntry({
         ) : (
           <span className="text-brand">完整分析已解锁</span>
         )}
-        <span className="inline-flex items-center gap-1">
-          {it.source} <ArrowUpRight size={13} weight="bold" />
-        </span>
+        {it.url ? (
+          <a href={it.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-brand">
+            {it.source} <ArrowUpRight size={13} weight="bold" />
+          </a>
+        ) : (
+          <span className="inline-flex items-center gap-1">
+            {it.source} <ArrowUpRight size={13} weight="bold" />
+          </span>
+        )}
       </div>
     </div>
   )

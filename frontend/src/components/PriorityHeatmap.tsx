@@ -68,7 +68,7 @@ export function PriorityHeatmap({
   }
 
   return (
-    <div className="bg-surface border border-line rounded-[12px] p-[18px] mb-6" style={{ boxShadow: '0 1px 2px rgba(19,33,30,.04)' }}>
+    <div className="bg-surface border border-line rounded-[14px] p-[18px] h-full" style={{ boxShadow: 'var(--elev-1)' }}>
       <div className="flex items-center justify-between mb-3">
         <h4 className="font-disp text-[13px] font-semibold flex items-center gap-2">
           <span className="text-brand">◆</span> 情报优先级 · 重要 × 紧急

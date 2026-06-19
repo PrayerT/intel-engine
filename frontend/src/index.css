@@ -70,6 +70,14 @@
   --text-primary: rgba(245,245,247,.92);
   --text-secondary: rgba(245,245,247,.55);
   --text-tertiary: rgba(245,245,247,.30);
+
+  /* ===== Dashboard 重设计 token · 浅色景深(见 docs/Dashboard重设计-DESIGN.md) =====
+   * 阴影染 ink 色相 rgba(19,33,30,…),禁纯黑;经 var() 内联消费。 */
+  --elev-1: 0 1px 2px rgba(19,33,30,.05), 0 1px 1px rgba(19,33,30,.03);
+  --elev-2: 0 4px 14px rgba(19,33,30,.07), 0 2px 4px rgba(19,33,30,.04);
+  --elev-3: 0 14px 40px rgba(19,33,30,.10), 0 4px 10px rgba(19,33,30,.05);
+  /* hero 深色简报带左上顶光 */
+  --hero-toplight: radial-gradient(ellipse 70% 60% at 18% -10%, rgba(79,179,158,.16) 0%, transparent 62%);
 }
 
 html { scroll-behavior: smooth; }
