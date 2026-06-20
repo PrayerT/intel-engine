@@ -732,7 +732,6 @@ def api_dashboard(email):
     last_crawl_ts = max([t for t in item_ts.values() if t], default=None)
     heartbeat = {"lastCrawl": _fmt_ago(last_crawl_ts, now), "next": HEARTBEAT_NEXT,
                  "official": n_off, "authoritative": n_auth, "newCount": week_new}
-    set_seen(sub_id, now)
     correlation = timeline = None
     if paid:
         by_id = {it["id"]: it for it in intel}          # 按稳定 item_id 映射, 避免位置序号错配
@@ -755,6 +754,7 @@ def api_dashboard(email):
                          "pending": x["pending"], "links": _links(x.get("item_ids"), 3)} for x in nodes]
             timeline = {"trajectory": tb["trajectory"], "effective": _layer(tb["effective"]),
                         "upcoming": _layer(tb["upcoming"]), "trends": tb["trends"]}
+    set_seen(sub_id, now)
     return {"exists": True, "email": email, "status": status, "tier": tier, "topic": topic,
             "regions": regions, "expandNote": expand_note, "expanded": expanded, "intel": intel,
             "sources": sources, "metrics": metrics, "heartbeat": heartbeat, "correlation": correlation, "timeline": timeline}
