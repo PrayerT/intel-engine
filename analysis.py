@@ -4,7 +4,7 @@
 import sqlite3, json, time, os, sys, datetime
 from email.utils import parsedate_to_datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from backends import correlate_items, timeline_items
+from backends import correlate_items, timeline_items, interpret_items
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RADAR = os.path.join(BASE, "radar.db")
@@ -64,14 +64,68 @@ def _save(sub_id, kind, obj):
 def clear(sub_id):
     c = sqlite3.connect(SUBS, timeout=15)
     try:
-        c.execute("DELETE FROM sub_analysis WHERE sub_id=?", (sub_id,)); c.commit()
+        c.execute("DELETE FROM sub_analysis WHERE sub_id=?", (sub_id,))
+        c.execute("DELETE FROM sub_item_analysis WHERE sub_id=?", (sub_id,))
+        c.commit()
     except Exception:
         pass
     c.close()
 
-def build(sub_id, topic):
-    """生成并缓存 correlation + timeline(仅对已有摘要的条目; 已缓存则跳过)。"""
+ITEM_ANALYSIS_SCHEMA = ("CREATE TABLE IF NOT EXISTS sub_item_analysis("
+                        "sub_id TEXT, item_id TEXT, so_what TEXT, quadrant TEXT, ts REAL, "
+                        "PRIMARY KEY(sub_id,item_id))")
+
+def _product_for_sub(sub_id):
+    c = sqlite3.connect(SUBS)
+    try:
+        row = c.execute("SELECT products, query_text FROM subs WHERE sub_id=?", (sub_id,)).fetchone()
+    except Exception:
+        row = None
+    c.close()
+    if not row:
+        return ""
+    prods = []
+    if row[0]:
+        try:
+            prods = json.loads(row[0]) or []
+        except Exception:
+            prods = []
+    prods = [p for p in prods if isinstance(p, str) and p]
+    return " / ".join(prods) if prods else (row[1] or "")
+
+def get_item_analysis(sub_id):
+    c = sqlite3.connect(SUBS)
+    try:
+        rows = c.execute("SELECT item_id, so_what, quadrant FROM sub_item_analysis WHERE sub_id=?", (sub_id,)).fetchall()
+    except Exception:
+        rows = []
+    c.close()
+    return {r[0]: {"so_what": r[1] or "", "quadrant": r[2] or ""} for r in rows}
+
+def build_item_analysis(sub_id):
+    """逐条 per-用户 so_what + 象限; 增量(只补尚无行的条目)。单条情报也生成, 不受关联≥2限制。"""
     items = [it for it in _items_for_sub(sub_id) if it.get("summary")]
+    if not items:
+        return
+    have = set(get_item_analysis(sub_id).keys())
+    todo = [it for it in items if it["item_id"] not in have]
+    if not todo:
+        return
+    res = interpret_items(_product_for_sub(sub_id), todo)
+    if not res:
+        return
+    c = sqlite3.connect(SUBS, timeout=15)
+    c.execute(ITEM_ANALYSIS_SCHEMA)
+    now = time.time()
+    for r in res:
+        c.execute("INSERT OR REPLACE INTO sub_item_analysis VALUES(?,?,?,?,?)",
+                  (sub_id, r["item_id"], r.get("so_what", ""), r.get("quadrant", ""), now))
+    c.commit(); c.close()
+
+def build(sub_id, topic):
+    """生成并缓存 correlation + timeline + 每条 per-用户解读(仅对已有摘要的条目; 已缓存则跳过)。"""
+    items = [it for it in _items_for_sub(sub_id) if it.get("summary")]
+    build_item_analysis(sub_id)        # 单条也要 so_what, 不受 <2 限制
     if len(items) < 2:
         return
     if not get_analysis(sub_id, "correlation"):
