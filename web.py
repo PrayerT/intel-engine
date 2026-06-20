@@ -560,14 +560,13 @@ _EN_ZH = {"official": "官方", "authority": "权威", "local": "地方", "self"
 
 
 def _tier_zh_for_source(source_url):
-    """无 可信度: 标签时按域名兜底信源分层: gov 启发式 + monitored_sources 查表; 未知返回 ''。"""
+    """无 可信度: 标签时按域名查 monitored_sources(发现源时 LLM 判的 tier); 未知返回 ''。
+    不做域名字符串启发式(如 .gov→官方)——那会无视地区把别国政府站误判官方; tier 一律以 LLM 分层为准。"""
     if not source_url:
         return ""
     dom = urllib.parse.urlparse(source_url).netloc.lower()
     if dom.startswith("www."):
         dom = dom[4:]
-    if dom.endswith(".gob.mx") or dom.endswith(".gov"):
-        return "官方"
     c = None
     try:
         c = sdb()

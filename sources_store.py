@@ -27,3 +27,14 @@ def feeds_with_rss():
     rows = c.execute("SELECT domain,name,tier,region,rss_url FROM monitored_sources WHERE rss_url!=''").fetchall()
     c.close()
     return [dict(r) for r in rows]
+
+def tiers_by_domain(domains):
+    """批量取已知域名的 LLM 可信度 tier: {domain: tier}(只返回库里有的)。"""
+    domains = [d for d in (domains or []) if d]
+    if not domains:
+        return {}
+    c = sqlite3.connect(SUBS, timeout=30); ensure_sources_schema(c)
+    q = "SELECT domain, tier FROM monitored_sources WHERE domain IN (%s)" % ",".join("?" * len(domains))
+    rows = c.execute(q, domains).fetchall()
+    c.close()
+    return {d: t for d, t in rows if t}

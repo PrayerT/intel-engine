@@ -8,10 +8,12 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from engine import Store, embed, cosine
 from ingest import ingest_items, make_id
-from backends import expand_keywords, classify_trade
+from backends import expand_keywords, classify_trade, classify_sources
 from crawl import crawl_for_keywords, gnews_real_url
 from poller import http_get, strip_html
 from discover import discover_sources, crawl_discovered
+import sources_store
+from urllib.parse import urlparse
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RADAR = os.path.join(BASE, "radar.db")
@@ -123,6 +125,50 @@ def _process_candidate(it):
 
 _TIER_ZH = {"official": "官方", "authority": "权威", "local": "地方", "self": "自媒体"}
 
+def _dom_of(url):
+    dom = urlparse(url or "").netloc.lower()
+    return dom[4:] if dom.startswith("www.") else dom
+
+def _stamp_credibility(raws, region):
+    """给无 可信度: 标签的 raw(Google News 路径)按域名补 LLM tier:
+    已知域名查 monitored_sources, 未知域名一次性 classify_sources 批量判 + 落库, 再写 可信度: 标签。
+    可信度是【信源】属性, 同域名只判一次(持久化复用), 不按地区错配。"""
+    need = [r for r in raws if not any(t.startswith("可信度:") for t in (r.get("tags") or []))]
+    if not need:
+        return raws
+    dom_raws = {}
+    for r in need:
+        dom = _dom_of(r.get("source_url"))
+        if dom:
+            dom_raws.setdefault(dom, []).append(r)
+    if not dom_raws:
+        return raws
+    known = sources_store.tiers_by_domain(list(dom_raws.keys()))
+    unknown = [d for d in dom_raws if d not in known]
+    if unknown:
+        items = [{"domain": d, "title": (dom_raws[d][0].get("title_zh") or ""), "snippet": ""} for d in unknown]
+        try:
+            cls = classify_sources(items, region) or {}
+        except Exception:
+            cls = {}
+        new_sources = []
+        for d in unknown:
+            info = cls.get(d) or {}
+            tier = info.get("tier") or "self"
+            known[d] = tier
+            new_sources.append({"domain": d, "name": info.get("name") or dom_raws[d][0].get("source_name") or d,
+                                "tier": tier, "rss_url": "", "alive": True})
+        try:
+            sources_store.upsert_sources(new_sources, region)
+        except Exception:
+            pass
+    for d, rs in dom_raws.items():
+        tier_zh = _TIER_ZH.get(known.get(d, ""), "")
+        if tier_zh:
+            for r in rs:
+                r["tags"] = (r.get("tags") or []) + ["可信度:" + tier_zh]
+    return raws
+
 def _process_disc(c):
     """发现源候选 -> 外贸闸门 -> 正文 -> raw(region 动态, 可信度暂存 tags)。不合格返回 None。"""
     title = c.get("title", "") or ""
@@ -203,6 +249,7 @@ def populate_sub(email, query_text):
         with ThreadPoolExecutor(max_workers=6) as ex:
             results = list(ex.map(proc, cands))
         raws = [r for r in results if r]
+        raws = _stamp_credibility(raws, disc.get("region") or "墨西哥")   # 无可信度标签的(gnews)按域名补 LLM tier
         store = Store(RADAR, subs_path=SUBS)
         added = ingest_items(store, raws)
         prod_embs = []                          # 用户产品锚点 -> 相关性收口; 无产品(纯市场需求)则不过滤
