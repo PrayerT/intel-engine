@@ -1,9 +1,7 @@
-import { SUB } from '../data/demo'
-
 export function IdentityBand({ tier, topic, email, manageHref }: { tier: 'free' | 'paid'; topic?: string; email?: string; manageHref?: string }) {
   const paid = tier === 'paid'
-  const heading = topic || SUB.topic
-  const addr = email || SUB.email
+  const heading = topic || '情报雷达'
+  const addr = email || ''
   return (
     <section className="pt-7 pb-3">
       <div className="font-mono text-[12px] text-muted flex items-center gap-2 mb-2">

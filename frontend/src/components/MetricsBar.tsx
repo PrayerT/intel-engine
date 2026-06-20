@@ -1,5 +1,4 @@
 import type { Metric } from '../types'
-import { METRICS } from '../data/demo'
 import { useCountUp } from '../lib/useCountUp'
 
 function Cell({ m }: { m: Metric }) {
@@ -16,7 +15,10 @@ function Cell({ m }: { m: Metric }) {
 }
 
 /** 获得感数字条 —— 持续兑现付费价值。 */
-export function MetricsBar({ metrics = METRICS }: { metrics?: Metric[] }) {
+export function MetricsBar({ metrics }: { metrics?: Metric[] }) {
+  if (!metrics || metrics.length === 0) {
+    return <div className="text-[13px] text-muted py-6 text-center">持续监测中，暂无新增</div>
+  }
   return (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-line border border-line rounded-[12px] overflow-hidden my-[18px]">
       {metrics.map((m, i) => (

@@ -5,7 +5,6 @@ import { PriorityHeatmap } from './PriorityHeatmap'
 import { ControlBar } from './ControlBar'
 import type { SortKey, FilterKey } from './ControlBar'
 import { IntelEntry } from './IntelEntry'
-import { INTEL } from '../data/demo'
 import type { Intel, Decision, TimelineNode, TimelineTrend, Quadrant } from '../types'
 
 const FEED_PREVIEW = 8
@@ -24,7 +23,7 @@ function Pending({ title, note }: { title: string; note: string }) {
 /** 付费视图主体:③ 决策 ∥ 政策日历(响应式) → ④ 四象限分诊 → ⑤ 情报流(证据)。
  * onGo(依据→滚 feed)闭环维持组件内部,不上提。 */
 export function PaidBody({
-  intel = INTEL,
+  intel,
   correlation,
   timeline,
   quad = null,
@@ -41,7 +40,8 @@ export function PaidBody({
   const [hl, setHl] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
 
-  const shown = useMemo(() => (quad ? intel.filter((it) => it.quadrant === quad) : intel), [intel, quad])
+  const intelList = intel || []
+  const shown = useMemo(() => (quad ? intelList.filter((it) => it.quadrant === quad) : intelList), [intelList, quad])
   const list = useMemo(() => {
     const arr = shown.filter((it) => filter === 'all' || it.tier >= 3)
     return [...arr].sort((a, b) => (sort === 'age' ? a.ageDays - b.ageDays : b.tier - a.tier))
@@ -79,7 +79,7 @@ export function PaidBody({
         )}
       </div>
 
-      {onQuad && <PriorityHeatmap intel={intel} active={quad} onSelect={onQuad} />}
+      {onQuad && <PriorityHeatmap intel={intelList} active={quad} onSelect={onQuad} />}
 
       {quad && (
         <div className="flex items-center gap-2 text-[12.5px]">
@@ -93,11 +93,15 @@ export function PaidBody({
 
       <div id="feed" style={{ scrollMarginTop: '70px' }}>
         <ControlBar sort={sort} setSort={setSort} filter={filter} setFilter={setFilter} count={list.length} />
-        <div>
-          {visible.map((it) => (
-            <IntelEntry key={it.id} it={it} highlighted={hl === it.id} />
-          ))}
-        </div>
+        {list.length === 0 ? (
+          <div className="text-[13px] text-muted py-6 text-center">持续监测中，暂无新增</div>
+        ) : (
+          <div>
+            {visible.map((it) => (
+              <IntelEntry key={it.id} it={it} highlighted={hl === it.id} />
+            ))}
+          </div>
+        )}
         {list.length > FEED_PREVIEW && (
           <button onClick={() => setExpanded((v) => !v)} className="mt-2 w-full text-center text-[12.5px] text-brand font-medium cursor-pointer py-2 border border-line rounded-[10px] hover:border-brand">
             {expanded ? '收起' : `展开全部 ${list.length} 条 ▾`}

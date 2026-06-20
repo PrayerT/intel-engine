@@ -1,4 +1,3 @@
-import { TL_EFFECTIVE, TL_UPCOMING, TL_TRENDS, TRAJECTORY } from '../data/demo'
 import type { TimelineNode, TimelineTrend } from '../types'
 
 const DOT = { effective: '#176B5C', upcoming: '#C0560A', trend: '#7A857F' }
@@ -36,10 +35,10 @@ function NodeRow({ n, dot, onGo, emptyLabel = '—' }: { n: TimelineNode; dot: s
 /** 未来决策时间轴 —— 三层:已生效(当前合规底线) / 即将生效(提前准备) / 趋势研判(战略判断)。 */
 export function TimelinePanel({
   onGo,
-  trajectory = TRAJECTORY,
-  effective = TL_EFFECTIVE,
-  upcoming = TL_UPCOMING,
-  trends = TL_TRENDS,
+  trajectory,
+  effective,
+  upcoming,
+  trends,
 }: {
   onGo: (id: string) => void
   trajectory?: string
@@ -53,22 +52,22 @@ export function TimelinePanel({
         <span className="text-brand">◆</span> 未来要准备什么 · 政策日历
       </h4>
 
-      {effective.length > 0 && (
+      {(effective?.length ?? 0) > 0 && (
         <>
           <LayerLabel>① 已生效 · 当前必须遵守</LayerLabel>
-          {effective.map((n, i) => <NodeRow key={i} n={n} dot={DOT.effective} onGo={onGo} emptyLabel="现行" />)}
+          {effective!.map((n, i) => <NodeRow key={i} n={n} dot={DOT.effective} onGo={onGo} emptyLabel="现行" />)}
         </>
       )}
-      {upcoming.length > 0 && (
+      {(upcoming?.length ?? 0) > 0 && (
         <>
           <LayerLabel>② 即将生效 · 需提前准备</LayerLabel>
-          {upcoming.map((n, i) => <NodeRow key={i} n={n} dot={DOT.upcoming} onGo={onGo} />)}
+          {upcoming!.map((n, i) => <NodeRow key={i} n={n} dot={DOT.upcoming} onGo={onGo} />)}
         </>
       )}
-      {trends.length > 0 && (
+      {(trends?.length ?? 0) > 0 && (
         <>
           <LayerLabel>③ 趋势研判 · 战略判断</LayerLabel>
-          {trends.map((t, i) => (
+          {trends!.map((t, i) => (
             <div key={i} className="flex gap-3 py-2 border-t border-line">
               <span className="w-[9px] h-[9px] rounded-full mt-1 shrink-0 border-2 border-surface ml-[82px]" style={{ background: DOT.trend }} />
               <div>

@@ -1,4 +1,3 @@
-import { CONCLUSION, DECISIONS } from '../data/demo'
 import type { Decision, Priority } from '../types'
 
 const PRIO: Record<Priority, { bg: string; fg: string }> = {
@@ -19,10 +18,10 @@ function PrioBadge({ p }: { p: Priority }) {
 }
 
 /** 当前决策分析 —— 把本批情报转成「今天先动什么」的决策项;依据可点定位 feed。 */
-export function CorrelationPanel({ onGo, conclusion = CONCLUSION, decisions = DECISIONS }: {
+export function CorrelationPanel({ onGo, conclusion, decisions }: {
   onGo: (id: string) => void; conclusion?: string; decisions?: Decision[]
 }) {
-  const ordered = [...decisions].sort((a, b) => (ORDER[a.priority] ?? 9) - (ORDER[b.priority] ?? 9))
+  const ordered = [...(decisions || [])].sort((a, b) => (ORDER[a.priority] ?? 9) - (ORDER[b.priority] ?? 9))
   return (
     <div className="bg-surface border border-line rounded-[12px] p-[18px]" style={{ boxShadow: '0 1px 2px rgba(19,33,30,.04)' }}>
       <h4 className="font-disp text-[13px] font-semibold mb-2.5 flex items-center gap-2">

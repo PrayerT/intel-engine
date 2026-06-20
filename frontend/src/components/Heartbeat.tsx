@@ -1,10 +1,22 @@
 import { useState } from 'react'
 import { Bell } from '@phosphor-icons/react'
-import { HEARTBEAT } from '../data/demo'
+
+type HeartbeatData = { lastCrawl: string; next: string; official: number; authoritative: number; newCount: number }
 
 /** 监测心跳条 —— 让「持续监测」可见。 */
-export function Heartbeat({ data = HEARTBEAT }: { data?: typeof HEARTBEAT }) {
+export function Heartbeat({ data }: { data?: HeartbeatData }) {
   const [read, setRead] = useState(false)
+  if (!data) {
+    return (
+      <div
+        className="flex items-center gap-3.5 flex-wrap rounded-[10px] border border-line px-3.5 py-2.5 text-[12.5px] text-muted mb-[22px]"
+        style={{ background: 'rgba(23,107,92,.05)' }}
+      >
+        <span className="w-[7px] h-[7px] rounded-full bg-brand pulse-dot" />
+        <b className="text-ink font-semibold">监测中</b>
+      </div>
+    )
+  }
   return (
     <div
       className="flex items-center gap-3.5 flex-wrap rounded-[10px] border border-line px-3.5 py-2.5 text-[12.5px] text-muted mb-[22px]"
