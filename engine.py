@@ -152,11 +152,11 @@ def ensure_summary(conn, item_id):
     """若该条尚无中文摘要且存有正文, 调用 summarize 生成并回写缓存; 否则原样返回。
     conn: 指向 radar.db 的 sqlite3 连接(web 与引擎共用同一库文件)。返回 summary_zh。
     成本控制核心: 摘要这步只在真有人看(dashboard 命中/点开)时才花钱, 长尾不摘要=¥0。"""
-    row = conn.execute("SELECT summary, raw, title, source_name, source_url, recency FROM items WHERE item_id=?",
+    row = conn.execute("SELECT summary, raw, title, source_name, source_url, recency, tags FROM items WHERE item_id=?",
                        (item_id,)).fetchone()
     if not row:
         return ""
-    summary, raw, title, sname, surl, rec = row[0], row[1], row[2], row[3], row[4], row[5]
+    summary, raw, title, sname, surl, rec, old_tags_json = row[0], row[1], row[2], row[3], row[4], row[5], row[6]
     if summary:
         return summary          # 已摘要 -> 直接用缓存
     if not raw:
@@ -166,9 +166,14 @@ def ensure_summary(conn, item_id):
     summary_zh = s.get("summary_zh") or ""
     title_zh = s.get("title_zh") or title or ""
     cat = s.get("category", "")
-    tags = ([cat] if cat else []) + (s.get("tags") or [])
+    old_tags = json.loads(old_tags_json) if old_tags_json else []
+    preserved = [t for t in old_tags if t.startswith("可信度:") or t.startswith("象限:")]
+    merged, seen = [], set()
+    for t in ([cat] if cat else []) + (s.get("tags") or []) + preserved:
+        if t and t not in seen:
+            seen.add(t); merged.append(t)
     conn.execute("UPDATE items SET summary=?, title=?, tags=? WHERE item_id=?",
-                 (summary_zh, title_zh, json.dumps(tags, ensure_ascii=False), item_id)); conn.commit()
+                 (summary_zh, title_zh, json.dumps(merged, ensure_ascii=False), item_id)); conn.commit()
     return summary_zh
 
 # ========== 订阅解析 ==========
