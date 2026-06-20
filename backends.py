@@ -530,11 +530,20 @@ _INTERPRET = ("你是跨境外贸情报分析师, 服务卖家「{product}」。
     "情报列表:\n{items}")
 
 _QUADS = {"重要紧急", "重要不紧急", "不重要紧急", "不重要不紧急"}
+_INTERPRET_BATCH = 50
 
 def interpret_items(product, items):
     """per-(用户×情报)解读: items=[{title,summary,item_id,...}] -> [{item_id, so_what, quadrant}]。
-    LLM 返回 1 起步序号; 翻译回稳定 item_id, 不受列表顺序影响。"""
-    used = items[:40]
+    不设条数上限: 分批喂(每批 _INTERPRET_BATCH)避免单 prompt 过大/输出截断, 每条都覆盖。"""
+    res = []
+    for start in range(0, len(items), _INTERPRET_BATCH):
+        res.extend(_interpret_chunk(product, items[start:start + _INTERPRET_BATCH]))
+    return res
+
+def _interpret_chunk(product, used):
+    """单批解读: LLM 返回 1 起步序号; 在本批内翻译回稳定 item_id, 不受列表顺序影响。"""
+    if not used:
+        return []
     lines = []
     for i, it in enumerate(used, 1):
         lines.append("[%d] %s —— %s" % (i, it.get("title", ""), (it.get("summary") or "")[:220]))

@@ -520,9 +520,9 @@ def render_dashboard(email):
     sub_id = hashlib.md5(f"email:{email}".encode()).hexdigest()[:12]
     sc = sdb(); item_ids = [r["item_id"] for r in sc.execute("SELECT item_id FROM sub_items WHERE sub_id=? ORDER BY rowid DESC", (sub_id,)).fetchall()]; sc.close()
     if paid and item_ids:
-        threading.Thread(target=_enrich_paid, args=(email, sub_id, item_ids[:40], sub["query_text"]), daemon=True).start()   # 付费: 后台补摘要+关联+时间轴
+        threading.Thread(target=_enrich_paid, args=(email, sub_id, item_ids, sub["query_text"]), daemon=True).start()   # 付费: 后台补摘要+关联+时间轴(全部条目, 不设上限)
     conn = db(); fresh = []
-    for iid in item_ids[:40]:
+    for iid in item_ids:
         r = conn.execute("SELECT item_id,title,summary,region,tags,source_name,source_url,recency FROM items WHERE item_id=?", (iid,)).fetchone()
         if r:
             fresh.append(r)
@@ -645,10 +645,10 @@ def api_dashboard(email):
     sc = sdb(); item_ids = [r["item_id"] for r in sc.execute(
         "SELECT item_id FROM sub_items WHERE sub_id=? ORDER BY rowid DESC", (sub_id,)).fetchall()]; sc.close()
     if paid and item_ids:                       # 付费: 后台补摘要 + 关联 + 时间轴
-        threading.Thread(target=_enrich_paid, args=(email, sub_id, item_ids[:40], sub["query_text"]), daemon=True).start()
+        threading.Thread(target=_enrich_paid, args=(email, sub_id, item_ids, sub["query_text"]), daemon=True).start()
     ana = analysis.get_item_analysis(sub_id)
     conn = db(); intel = []
-    for i, iid in enumerate(item_ids[:40]):
+    for i, iid in enumerate(item_ids):
         r = conn.execute("SELECT item_id,title,summary,so_what,region,tags,source_name,source_url,recency FROM items WHERE item_id=?", (iid,)).fetchone()
         if not r:
             continue
