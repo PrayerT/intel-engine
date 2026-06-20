@@ -33,3 +33,11 @@ def test_route_pending_push_fail_no_mark(tmp_path):
     assert rep == []
     c = sqlite3.connect(subs_db); n = c.execute("SELECT COUNT(*) FROM deliveries").fetchone()[0]; c.close()
     assert n == 0                                  # push 失败 → 不写 deliveries(下轮重试)
+
+def test_route_pending_unknown_channel(tmp_path):
+    subs_db = str(tmp_path / "subs.db"); radar_db = str(tmp_path / "radar.db"); _seed(subs_db, radar_db)
+    # 订阅 channel='email', 但注入的 channels 里只有 'feishu' → channels.get('email')=None → 跳过
+    rep = delivery.route_pending({"feishu": object()}, subs_path=subs_db, radar_path=radar_db)
+    assert rep == []
+    c = sqlite3.connect(subs_db); n = c.execute("SELECT COUNT(*) FROM deliveries").fetchone()[0]; c.close()
+    assert n == 0

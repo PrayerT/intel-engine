@@ -14,6 +14,7 @@ def route_pending(channels, topk=8, subs_path=None, radar_path=None):
     sp = subs_path or SUBS; rp = radar_path or RADAR
     sc = sqlite3.connect(sp, timeout=30); sc.row_factory = sqlite3.Row
     sc.execute("CREATE TABLE IF NOT EXISTS deliveries(sub_id TEXT, item_id TEXT, ts REAL, PRIMARY KEY(sub_id,item_id))")
+    sc.commit()
     rc = sqlite3.connect(rp, timeout=30); rc.row_factory = sqlite3.Row
     report = []
     try:
