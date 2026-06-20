@@ -148,6 +148,17 @@ class Store:
         self.sdb.execute("INSERT OR IGNORE INTO deliveries VALUES(?,?,?)", (sub_id, item_id, time.time())); self.sdb.commit()
 
 # ========== Tier2 懒摘要(按需) ==========
+def _fetch_article_body(url):
+    """RSS/gnews 只给标题+链接、无正文时, 按 URL 抓一次正文(供摘要)。失败或过短返回 ''。"""
+    if not url:
+        return ""
+    try:
+        from poller import http_get, strip_html
+        body = strip_html(http_get(url))[:6000]
+    except Exception:
+        return ""
+    return body if len(body) >= 200 else ""
+
 def ensure_summary(conn, item_id):
     """若该条尚无中文摘要且存有正文, 调用 summarize 生成并回写缓存; 否则原样返回。
     conn: 指向 radar.db 的 sqlite3 连接(web 与引擎共用同一库文件)。返回 summary_zh。
@@ -159,8 +170,11 @@ def ensure_summary(conn, item_id):
     summary, raw, title, sname, surl, rec, old_tags_json = row[0], row[1], row[2], row[3], row[4], row[5], row[6]
     if summary:
         return summary          # 已摘要 -> 直接用缓存
-    if not raw:
-        return ""               # 无正文(如历史旧条目) -> 不强行摘要
+    if not raw:                 # 无正文(RSS/gnews 只给链接) -> 按 URL 抓一次并缓存; 抓不到才放弃
+        raw = _fetch_article_body(surl)
+        if not raw:
+            return ""
+        conn.execute("UPDATE items SET raw=? WHERE item_id=?", (raw, item_id)); conn.commit()
     from backends import summarize
     s = summarize(raw, source=sname or "", url=surl or "", recency=rec or "")
     summary_zh = s.get("summary_zh") or ""
