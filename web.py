@@ -568,12 +568,15 @@ def _tier_zh_for_source(source_url):
         dom = dom[4:]
     if dom.endswith(".gob.mx") or dom.endswith(".gov"):
         return "官方"
+    c = None
     try:
         c = sdb()
         row = c.execute("SELECT tier FROM monitored_sources WHERE domain=?", (dom,)).fetchone()
-        c.close()
     except Exception:
-        return ""
+        row = None
+    finally:
+        if c is not None:
+            c.close()
     return _EN_ZH.get(row["tier"], "") if row and row["tier"] else ""
 
 
