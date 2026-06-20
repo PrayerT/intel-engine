@@ -12,7 +12,8 @@ export function IdentityBand({ tier, topic, email, manageHref }: { tier: 'free' 
       </div>
       <h1 className="font-disp text-[27px] font-semibold tracking-tight text-ink m-0 mb-1.5">{heading}</h1>
       <div className="text-[13px] text-faint">
-        已登录 {addr} · <a className="text-muted hover:text-ink" href="/login">切换账号 ↗</a>
+        {addr ? <>已登录 {addr} · </> : null}
+        <a className="text-muted hover:text-ink" href="/login">切换账号 ↗</a>
         {manageHref && <> · <a className="text-muted hover:text-ink" href={manageHref}>管理需求 ↗</a></>}
       </div>
     </section>
