@@ -556,6 +556,25 @@ def render_dashboard(email):
 # ===== React Dashboard JSON API(按 email 返回该用户订阅的真实情报) =====
 _TIER_NUM = {"官方": 4, "权威": 3, "地方": 2, "自媒体": 1}
 _NUM_EN = {4: "official", 3: "authority", 2: "local", 1: "self"}
+_EN_ZH = {"official": "官方", "authority": "权威", "local": "地方", "self": "自媒体"}
+
+
+def _tier_zh_for_source(source_url):
+    """无 可信度: 标签时按域名兜底信源分层: gov 启发式 + monitored_sources 查表; 未知返回 ''。"""
+    if not source_url:
+        return ""
+    dom = urllib.parse.urlparse(source_url).netloc.lower()
+    if dom.startswith("www."):
+        dom = dom[4:]
+    if dom.endswith(".gob.mx") or dom.endswith(".gov"):
+        return "官方"
+    try:
+        c = sdb()
+        row = c.execute("SELECT tier FROM monitored_sources WHERE domain=?", (dom,)).fetchone()
+        c.close()
+    except Exception:
+        return ""
+    return _EN_ZH.get(row["tier"], "") if row and row["tier"] else ""
 
 
 def _tier_zh_from_tags(tags):
@@ -624,18 +643,21 @@ def api_dashboard(email):
         "SELECT item_id FROM sub_items WHERE sub_id=? ORDER BY rowid DESC", (sub_id,)).fetchall()]; sc.close()
     if paid and item_ids:                       # 付费: 后台补摘要 + 关联 + 时间轴
         threading.Thread(target=_enrich_paid, args=(email, sub_id, item_ids[:40], sub["query_text"]), daemon=True).start()
+    ana = analysis.get_item_analysis(sub_id)
     conn = db(); intel = []
     for i, iid in enumerate(item_ids[:40]):
         r = conn.execute("SELECT item_id,title,summary,so_what,region,tags,source_name,source_url,recency FROM items WHERE item_id=?", (iid,)).fetchone()
         if not r:
             continue
         tags = json.loads(r["tags"]) if r["tags"] else []
-        tnum = _TIER_NUM.get(_tier_zh_from_tags(tags), 2)
+        cred_zh = _tier_zh_from_tags(tags) or _tier_zh_for_source(r["source_url"])
+        tnum = _TIER_NUM.get(cred_zh, 2)
+        per = ana.get(iid) or {}
         intel.append({
             "id": r["item_id"], "cat": _cat_from_tags(tags) or "情报", "tier": tnum,
-            "quadrant": _quadrant_from_tags(tags),
+            "quadrant": per.get("quadrant") or _quadrant_from_tags(tags),
             "ageLabel": r["recency"] or "", "ageDays": i, "isNew": i < 3,
-            "title": r["title"] or "", "fact": (r["so_what"] or "") if "so_what" in r.keys() else "",
+            "title": r["title"] or "", "fact": per.get("so_what") or "",
             "summary": (r["summary"] or "") if paid else "", "source": r["source_name"] or "", "url": r["source_url"] or "",
         })
     conn.close()
