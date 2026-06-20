@@ -522,6 +522,36 @@ def timeline_items(topic, items, today=""):
         n["item_ids"] = ids
     return out
 
+_INTERPRET = ("你是跨境外贸情报分析师, 服务卖家「{product}」。下面是本批情报(序号 | 标题 —— 摘要)。\n"
+    "逐条判断【对做{product}的卖家】:\n"
+    "1. so_what: 1-2句, 这条对该产品的关键事实/动作含义; 用条件句(若…则建议…), 禁命令式断言; 关联弱就写\"与该产品关联弱\"。\n"
+    "2. quadrant: 基于对该产品的【重要性×紧急性】, 从这4个里选1个: 重要紧急 / 重要不紧急 / 不重要紧急 / 不重要不紧急。\n"
+    '只输出 JSON: {{"interpretations":[{{"item":序号, "so_what":"...", "quadrant":"重要紧急"}}]}}\n'
+    "情报列表:\n{items}")
+
+_QUADS = {"重要紧急", "重要不紧急", "不重要紧急", "不重要不紧急"}
+
+def interpret_items(product, items):
+    """per-(用户×情报)解读: items=[{title,summary,item_id,...}] -> [{item_id, so_what, quadrant}]。
+    LLM 返回 1 起步序号; 翻译回稳定 item_id, 不受列表顺序影响。"""
+    used = items[:40]
+    lines = []
+    for i, it in enumerate(used, 1):
+        lines.append("[%d] %s —— %s" % (i, it.get("title", ""), (it.get("summary") or "")[:220]))
+    out = ask_json(_INTERPRET.format(product=product, items="\n".join(lines))) or {}
+    res = []
+    for r in (out.get("interpretations") or []):
+        n = r.get("item")
+        if not isinstance(n, int) or not (1 <= n <= len(used)):
+            continue
+        iid = used[n - 1].get("item_id")
+        if not iid:
+            continue
+        q = r.get("quadrant") or ""
+        res.append({"item_id": iid, "so_what": (r.get("so_what") or "").strip(),
+                    "quadrant": q if q in _QUADS else ""})
+    return res
+
 
 if __name__ == "__main__":
     print(f"EMBED_BACKEND={EMBED_BACKEND} | SUMMARIZE_BACKEND={SUM_BACKEND}")
