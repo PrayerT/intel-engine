@@ -102,18 +102,40 @@ def _due(last, interval, now):
 RSS_INTERVAL = 1200       # 20min
 OFFICIAL_INTERVAL = 3600  # 1h
 
+CHANNELS = None
+
+def _channels():
+    """惰性构造通道注册表。本轮 email→FileChannel(outbox); 真发改为 EmailChannel() 即可。"""
+    global CHANNELS
+    if CHANNELS is None:
+        from channels import FileChannel
+        CHANNELS = {"email": FileChannel(inbox="_none", outbox_dir=os.path.join(BASE, "outbox"))}
+    return CHANNELS
+
+def _deliver():
+    """把新匹配进 sub_items、未投递的条目经通道投递(本轮 FileChannel→outbox)。"""
+    import delivery
+    rep = delivery.route_pending(_channels())
+    if rep:
+        print(f"[ingest_daemon] 投递: {sum(n for _, n in rep)} 条 / {len(rep)} 订阅")
+    return rep
+
+def _tick(last, now):
+    """单次调度(时间外部注入便于测试)。due 的层跑完即触发投递。"""
+    if _due(last["rss"], RSS_INTERVAL, now):
+        layer_rss(); _deliver(); last["rss"] = now
+    if _due(last["official"], OFFICIAL_INTERVAL, now):
+        layer_official(); _deliver(); last["official"] = now
+    return last
+
 def main(tick=60):
-    """调度循环: 各层按间隔串行触发。时间由外部 time 提供, 便于测试可注入。"""
-    Store(RADAR, subs_path=SUBS)              # 启动即触发迁移, 确保 subs 有 products/prod_emb/queries 列(否则裸查崩)
+    """调度循环: 各层按间隔串行触发, 跑完即投递。"""
+    Store(RADAR, subs_path=SUBS)              # 启动即触发迁移
     last = {"rss": 0.0, "official": 0.0}
     print("[ingest_daemon] 启动: RSS 20min / 官方 1h")
     while True:
-        now = time.time()
         try:
-            if _due(last["rss"], RSS_INTERVAL, now):
-                layer_rss(); last["rss"] = time.time()
-            if _due(last["official"], OFFICIAL_INTERVAL, now):
-                layer_official(); last["official"] = time.time()
+            _tick(last, time.time())
         except Exception as e:
             print(f"[ingest_daemon] tick err: {e}")
         time.sleep(tick)

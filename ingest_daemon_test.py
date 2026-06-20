@@ -44,3 +44,32 @@ def test_raw_from_classified_no_tier_skips_cred():
     cls = {"category": "关税", "title_zh": "x", "importance": "low", "urgency": "low", "scope": "vertical"}
     raw = ingest_daemon._raw_from_classified(it, cls)
     assert not any(t.startswith("可信度:") for t in raw["tags"])
+
+def test_deliver_routes(monkeypatch):
+    import ingest_daemon, delivery
+    seen = {}
+    monkeypatch.setattr(delivery, "route_pending", lambda ch, **k: (seen.__setitem__("ch", ch), [("s1", 2)])[1])
+    ingest_daemon.CHANNELS = None                  # 重置惰性单例
+    rep = ingest_daemon._deliver()
+    assert rep == [("s1", 2)]
+    assert "email" in seen["ch"]                   # 注册了 email 通道
+
+def test_tick_delivers_after_each_due_layer(monkeypatch):
+    import ingest_daemon
+    calls = []
+    monkeypatch.setattr(ingest_daemon, "layer_rss", lambda: calls.append("rss"))
+    monkeypatch.setattr(ingest_daemon, "layer_official", lambda: calls.append("official"))
+    monkeypatch.setattr(ingest_daemon, "_deliver", lambda: calls.append("deliver"))
+    last = ingest_daemon._tick({"rss": 0.0, "official": 0.0}, 9999.0)   # 两层都 due
+    assert calls == ["rss", "deliver", "official", "deliver"]
+    assert last["rss"] == 9999.0 and last["official"] == 9999.0
+
+def test_tick_skips_not_due(monkeypatch):
+    import ingest_daemon
+    calls = []
+    monkeypatch.setattr(ingest_daemon, "layer_rss", lambda: calls.append("rss"))
+    monkeypatch.setattr(ingest_daemon, "layer_official", lambda: calls.append("official"))
+    monkeypatch.setattr(ingest_daemon, "_deliver", lambda: calls.append("deliver"))
+    last = ingest_daemon._tick({"rss": 9000.0, "official": 9000.0}, 9100.0)   # 都未到间隔
+    assert calls == []
+    assert last["rss"] == 9000.0
