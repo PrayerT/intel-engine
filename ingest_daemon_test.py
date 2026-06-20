@@ -29,3 +29,18 @@ def test_due():
     import ingest_daemon
     assert ingest_daemon._due(0, 1200, 1500) is True       # 超过间隔
     assert ingest_daemon._due(1000, 1200, 1500) is False   # 未到
+
+def test_raw_from_classified_adds_credibility_tag():
+    import ingest_daemon
+    it = {"tier": "official", "title": "T", "url": "http://x", "source_name": "DOF"}
+    cls = {"category": "关税", "title_zh": "关税新规", "importance": "high", "urgency": "high", "scope": "vertical"}
+    raw = ingest_daemon._raw_from_classified(it, cls)
+    assert "可信度:官方" in raw["tags"]
+    assert "象限:重要紧急" in raw["tags"]
+
+def test_raw_from_classified_no_tier_skips_cred():
+    import ingest_daemon
+    it = {"title": "T", "url": "http://x"}
+    cls = {"category": "关税", "title_zh": "x", "importance": "low", "urgency": "low", "scope": "vertical"}
+    raw = ingest_daemon._raw_from_classified(it, cls)
+    assert not any(t.startswith("可信度:") for t in raw["tags"])

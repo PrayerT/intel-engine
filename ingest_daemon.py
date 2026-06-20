@@ -15,7 +15,7 @@ RADAR = os.path.join(BASE, "radar.db")
 SUBS = os.path.join(BASE, "subs.db")
 
 # 复用 pipeline 的象限/scope 标签逻辑, 保持入库一致
-from pipeline import _quad_tag
+from pipeline import _quad_tag, _TIER_ZH
 
 def _already_have(iid):
     c = sqlite3.connect("file:" + RADAR + "?mode=ro", uri=True)
@@ -27,7 +27,9 @@ def _already_have(iid):
 
 def _raw_from_classified(it, cls):
     cat = cls["category"]
-    tags = [t for t in [cat, _quad_tag(cls)] if t]
+    tier_zh = _TIER_ZH.get(it.get("tier"), "")
+    cred = ("可信度:" + tier_zh) if tier_zh else ""
+    tags = [t for t in [cat, cred, _quad_tag(cls)] if t]
     return {"title_zh": cls["title_zh"] or it.get("title", ""), "summary_zh": "", "so_what": "",
             "region": it.get("region") or "全球", "tags": tags, "scope": cls.get("scope", "vertical"),
             "source_name": it.get("source_name", ""), "source_url": it.get("url") or it.get("source_url", ""),
@@ -71,6 +73,7 @@ def layer_official():
     hits = crawl.dof_recent(queries, days=2)            # 实时层只看近 2 天(全量靠 Layer3)
     for h in hits:
         h["region"] = "墨西哥"                           # DOF=墨西哥官方
+        h["tier"] = "official"
     total = process_and_route(hits)
     print(f"[ingest_daemon] layer_official(DOF): 命中条目 {len(hits)}, 路由 {total}")
     return total
@@ -88,6 +91,7 @@ def layer_rss():
         for it in items:
             it["region"] = f.get("region") or ""
             it.setdefault("source_name", f.get("name", ""))
+            it["tier"] = f.get("tier") or ""
         total += process_and_route(items)
     print(f"[ingest_daemon] layer_rss: {len(feeds)} feeds, 路由命中 {total}")
     return total
