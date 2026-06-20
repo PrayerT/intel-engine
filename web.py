@@ -147,6 +147,34 @@ def set_seen(sub_id, ts):
     except Exception:
         pass
 
+HEARTBEAT_NEXT = "约 20 分钟后"   # 对齐 ingest_daemon RSS 增量节奏(RSS_INTERVAL=1200s)
+
+def _new_and_age(item_ts, prev, now):
+    """item_ts: {item_id: ts(可空)}; prev: 上次查看 ts 或 None。
+    返回 ({item_id: {"isNew":bool, "ageDays":int}}, newCount)。首访(prev=None)一律不标 NEW。"""
+    out = {}
+    cnt = 0
+    for iid, ts in item_ts.items():
+        is_new = (prev is not None) and (ts is not None) and (ts > prev)
+        age = int((now - ts) // 86400) if ts else 0
+        out[iid] = {"isNew": is_new, "ageDays": age}
+        if is_new:
+            cnt += 1
+    return out, cnt
+
+def _fmt_ago(ts, now):
+    """时间戳 → '刚刚/N 分钟前/N 小时前/N 天前';空 → '监测中'。"""
+    if ts is None:
+        return "监测中"
+    d = max(0, now - ts)
+    if d < 60:
+        return "刚刚"
+    if d < 3600:
+        return f"{int(d // 60)} 分钟前"
+    if d < 86400:
+        return f"{int(d // 3600)} 小时前"
+    return f"{int(d // 86400)} 天前"
+
 def save_sub(email, regions, sentences):
     """regions: list[str] 或 str(向后兼容)。sentences: list[str]。"""
     sentences = _clean_sentences(sentences)
