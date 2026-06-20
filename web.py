@@ -685,8 +685,13 @@ def api_dashboard(email):
     expanded = json.loads(sub["expanded"]) if ("expanded" in sub.keys() and sub["expanded"]) else []
     expand_note = (sub["expand_note"] if "expand_note" in sub.keys() else "") or ""
     sub_id = hashlib.md5(f"email:{email}".encode()).hexdigest()[:12]
-    sc = sdb(); item_ids = [r["item_id"] for r in sc.execute(
-        "SELECT item_id FROM sub_items WHERE sub_id=? ORDER BY rowid DESC", (sub_id,)).fetchall()]; sc.close()
+    sc = sdb(); _si = sc.execute(
+        "SELECT item_id, ts FROM sub_items WHERE sub_id=? ORDER BY rowid DESC", (sub_id,)).fetchall(); sc.close()
+    item_ids = [r["item_id"] for r in _si]
+    item_ts = {r["item_id"]: r["ts"] for r in _si}
+    now = time.time()
+    prev_seen = get_seen(sub_id)
+    new_age, _ = _new_and_age(item_ts, prev_seen, now)
     if paid and item_ids:                       # 付费: 后台补摘要 + 关联 + 时间轴
         threading.Thread(target=_enrich_paid, args=(email, sub_id, item_ids, sub["query_text"]), daemon=True).start()
     ana = analysis.get_item_analysis(sub_id)
@@ -702,7 +707,7 @@ def api_dashboard(email):
         intel.append({
             "id": r["item_id"], "cat": _cat_from_tags(tags) or "情报", "tier": tnum,
             "quadrant": per.get("quadrant") or _quadrant_from_tags(tags),
-            "ageLabel": r["recency"] or "", "ageDays": i, "isNew": i < 3,
+            "ageLabel": r["recency"] or "", "ageDays": new_age.get(iid, {}).get("ageDays", 0), "isNew": new_age.get(iid, {}).get("isNew", False),
             "title": r["title"] or "", "fact": per.get("so_what") or "",
             "summary": (r["summary"] or "") if paid else "", "source": r["source_name"] or "", "url": r["source_url"] or "",
         })
@@ -724,7 +729,10 @@ def api_dashboard(email):
         {"value": week_new, "unit": "条", "label": "最新批次", "accent": True},
         {"value": (round(off * 100 / total) if total else 0), "unit": "%", "label": "官方一手占比"},
     ]
-    heartbeat = {"lastCrawl": "今日", "next": "明日 09:00", "official": n_off, "authoritative": n_auth, "newCount": week_new}
+    last_crawl_ts = max([t for t in item_ts.values() if t], default=None)
+    heartbeat = {"lastCrawl": _fmt_ago(last_crawl_ts, now), "next": HEARTBEAT_NEXT,
+                 "official": n_off, "authoritative": n_auth, "newCount": week_new}
+    set_seen(sub_id, now)
     correlation = timeline = None
     if paid:
         by_id = {it["id"]: it for it in intel}          # 按稳定 item_id 映射, 避免位置序号错配
