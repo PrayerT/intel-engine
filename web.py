@@ -39,6 +39,7 @@ def _ensure_schema():
         c.execute("CREATE TABLE IF NOT EXISTS entitlements(user_addr TEXT PRIMARY KEY, tier TEXT, ts REAL)")
         c.execute("CREATE TABLE IF NOT EXISTS sub_items(sub_id TEXT, item_id TEXT, ts REAL, PRIMARY KEY(sub_id,item_id))")
         c.execute("CREATE TABLE IF NOT EXISTS sub_analysis(sub_id TEXT, kind TEXT, content TEXT, ts REAL, PRIMARY KEY(sub_id,kind))")
+        c.execute("CREATE TABLE IF NOT EXISTS sub_seen(sub_id TEXT PRIMARY KEY, ts REAL)")
         c.commit(); c.close()
     except Exception:
         pass
@@ -130,6 +131,21 @@ def set_tier(email, tier="paid"):
     c = sdb()
     c.execute("INSERT OR REPLACE INTO entitlements(user_addr,tier,ts) VALUES(?,?,?)", (email, tier, time.time()))
     c.commit(); c.close()
+
+def get_seen(sub_id):
+    """该订阅上次被真正打开 Dashboard 的时刻;无记录 → None。"""
+    try:
+        c = sdb(); r = c.execute("SELECT ts FROM sub_seen WHERE sub_id=?", (sub_id,)).fetchone(); c.close()
+        return r["ts"] if r and r["ts"] is not None else None
+    except Exception:
+        return None
+
+def set_seen(sub_id, ts):
+    """记录'看过'时刻(进 Dashboard 时调用)。幂等覆盖。"""
+    try:
+        c = sdb(); c.execute("INSERT OR REPLACE INTO sub_seen(sub_id, ts) VALUES(?,?)", (sub_id, ts)); c.commit(); c.close()
+    except Exception:
+        pass
 
 def save_sub(email, regions, sentences):
     """regions: list[str] 或 str(向后兼容)。sentences: list[str]。"""
