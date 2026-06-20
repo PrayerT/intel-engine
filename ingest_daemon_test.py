@@ -49,10 +49,14 @@ def test_deliver_routes(monkeypatch):
     import ingest_daemon, delivery
     seen = {}
     monkeypatch.setattr(delivery, "route_pending", lambda ch, **k: (seen.__setitem__("ch", ch), [("s1", 2)])[1])
+    old = ingest_daemon.CHANNELS
     ingest_daemon.CHANNELS = None                  # 重置惰性单例
-    rep = ingest_daemon._deliver()
-    assert rep == [("s1", 2)]
-    assert "email" in seen["ch"]                   # 注册了 email 通道
+    try:
+        rep = ingest_daemon._deliver()
+        assert rep == [("s1", 2)]
+        assert "email" in seen["ch"]               # 注册了 email 通道
+    finally:
+        ingest_daemon.CHANNELS = old
 
 def test_tick_delivers_after_each_due_layer(monkeypatch):
     import ingest_daemon
@@ -72,4 +76,4 @@ def test_tick_skips_not_due(monkeypatch):
     monkeypatch.setattr(ingest_daemon, "_deliver", lambda: calls.append("deliver"))
     last = ingest_daemon._tick({"rss": 9000.0, "official": 9000.0}, 9100.0)   # 都未到间隔
     assert calls == []
-    assert last["rss"] == 9000.0
+    assert last["rss"] == 9000.0 and last["official"] == 9000.0

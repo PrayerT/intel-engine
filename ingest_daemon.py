@@ -121,7 +121,8 @@ def _deliver():
     return rep
 
 def _tick(last, now):
-    """单次调度(时间外部注入便于测试)。due 的层跑完即触发投递。"""
+    """单次调度(时间外部注入便于测试)。due 的层跑完即触发投递。
+    注: last 更新为 tick 入口时刻(非层完成时刻), 间隔从开始计, 与旧 main 有微小差异可忽略。"""
     if _due(last["rss"], RSS_INTERVAL, now):
         layer_rss(); _deliver(); last["rss"] = now
     if _due(last["official"], OFFICIAL_INTERVAL, now):
