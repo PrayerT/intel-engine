@@ -5,6 +5,7 @@ import sqlite3, json, time, os, sys, datetime
 from email.utils import parsedate_to_datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from backends import correlate_items, timeline_items, interpret_items
+from engine import _harden          # WAL + 30s busy_timeout, 统一写连接硬化(见 engine._harden)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RADAR = os.path.join(BASE, "radar.db")
@@ -56,13 +57,13 @@ def get_analysis(sub_id, kind):
     return json.loads(row[0]) if row and row[0] else None
 
 def _save(sub_id, kind, obj):
-    c = sqlite3.connect(SUBS, timeout=15)
+    c = _harden(sqlite3.connect(SUBS, timeout=30))   # 防锁: WAL + 30s(与 ingest_daemon 并发写 subs.db)
     c.execute("CREATE TABLE IF NOT EXISTS sub_analysis(sub_id TEXT, kind TEXT, content TEXT, ts REAL, PRIMARY KEY(sub_id,kind))")
     c.execute("INSERT OR REPLACE INTO sub_analysis VALUES(?,?,?,?)", (sub_id, kind, json.dumps(obj, ensure_ascii=False), time.time()))
     c.commit(); c.close()
 
 def clear(sub_id):
-    c = sqlite3.connect(SUBS, timeout=15)
+    c = _harden(sqlite3.connect(SUBS, timeout=30))
     try:
         c.execute("DELETE FROM sub_analysis WHERE sub_id=?", (sub_id,))
         c.execute("DELETE FROM sub_item_analysis WHERE sub_id=?", (sub_id,))
@@ -114,7 +115,7 @@ def build_item_analysis(sub_id):
     res = interpret_items(_product_for_sub(sub_id), todo)
     if not res:
         return
-    c = sqlite3.connect(SUBS, timeout=15)
+    c = _harden(sqlite3.connect(SUBS, timeout=30))   # 防锁: WAL + 30s(daemon 增量 worker 并发写)
     c.execute(ITEM_ANALYSIS_SCHEMA)
     now = time.time()
     for r in res:
@@ -122,17 +123,19 @@ def build_item_analysis(sub_id):
                   (sub_id, r["item_id"], r.get("so_what", ""), r.get("quadrant", ""), now))
     c.commit(); c.close()
 
-def build(sub_id, topic):
-    """生成并缓存 correlation + timeline + 每条 per-用户解读(仅对已有摘要的条目; 已缓存则跳过)。"""
+def build(sub_id, topic, refresh=False):
+    """生成并缓存 correlation + timeline + 每条 per-用户解读(仅对已有摘要的条目)。
+    refresh=False(默认, web 懒加载路径): 已缓存则跳过。
+    refresh=True(daemon 增量 worker): 该订阅有新条目 -> 强制重算合并新情报; 仅算成功才覆盖(_save), 失败保留旧缓存。"""
     items = [it for it in _items_for_sub(sub_id) if it.get("summary")]
     build_item_analysis(sub_id)        # 单条也要 so_what, 不受 <2 限制
     if len(items) < 2:
         return
-    if not get_analysis(sub_id, "correlation"):
+    if refresh or not get_analysis(sub_id, "correlation"):
         c = correlate_items(topic, items)
         if c and c.get("decisions"):
             _save(sub_id, "correlation", c)
-    if not get_analysis(sub_id, "timeline"):
+    if refresh or not get_analysis(sub_id, "timeline"):
         chrono = sorted(items, key=lambda x: x["date"] or _FAR)
         t = timeline_items(topic, chrono, datetime.date.today().isoformat())
         if t and t.get("nodes"):

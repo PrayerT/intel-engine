@@ -33,3 +33,21 @@ def test_build_item_analysis_writes_and_is_incremental(tmp_path, monkeypatch):
     assert len(calls) == 1 and set(calls[0]) == {"i1", "i2"}
     analysis.build_item_analysis("s1")                              # 第二次: 无新条目
     assert len(calls) == 1                                          # 增量, 不再调用
+
+
+def test_build_refresh_recomputes_correlation(tmp_path, monkeypatch):
+    subs_db = str(tmp_path / "subs.db"); radar_db = str(tmp_path / "radar.db")
+    _seed(subs_db, radar_db)
+    monkeypatch.setattr(analysis, "SUBS", subs_db)
+    monkeypatch.setattr(analysis, "RADAR", radar_db)
+    monkeypatch.setattr(analysis, "interpret_items", lambda p, items: [])   # 隔离 per-item
+    corr = []
+    monkeypatch.setattr(analysis, "correlate_items", lambda topic, items: corr.append(1) or {"decisions": [{"n": len(corr)}]})
+    monkeypatch.setattr(analysis, "timeline_items", lambda topic, items, today="": {"nodes": [{"t": "n"}]})
+    analysis.build("s1", "墨西哥 鞋类")                             # 首算 -> 缓存
+    assert len(corr) == 1
+    analysis.build("s1", "墨西哥 鞋类")                             # refresh=False 默认: 命中缓存, 不重算
+    assert len(corr) == 1
+    analysis.build("s1", "墨西哥 鞋类", refresh=True)               # refresh: 强制重算合并新情报
+    assert len(corr) == 2
+    assert analysis.get_analysis("s1", "correlation") == {"decisions": [{"n": 2}]}

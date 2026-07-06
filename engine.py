@@ -53,6 +53,14 @@ class Channel(ABC):
         ...
     def capabilities(self) -> dict:
         return {"receive": True, "push": True, "realtime": False}
+    def configured(self) -> bool:
+        """通道凭证是否就绪(可真正推送)。默认 True; 需凭证的通道(Email/微信)覆盖。
+        notify 路由据此决定: 未就绪则降级 FileChannel 落 outbox(向后兼容, 不丢内容)。"""
+        return True
+    def push_message(self, user_addr: str, subject: str, text: str, html: str = None) -> bool:
+        """推送一条【预渲染文档】(日报/周报/即时提醒), 区别于逐条 alert 列表推送。
+        默认退化: 整段文本当作单条 alert 经 push 推出; 富文本通道(File/Email)覆盖为原样渲染。"""
+        return self.push(user_addr, [OutboundAlert(subject, text, "", "", "", 0.0)])
     def format_alerts(self, alerts) -> str:
         """通道无关的默认文案排版(子类可覆盖为富文本/卡片)。"""
         lines = [f"🛰 跨境情报雷达 · 命中 {len(alerts)} 条新动态\n"]

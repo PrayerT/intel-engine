@@ -4,6 +4,7 @@
 """
 import json, os, subprocess, smtplib, urllib.request
 from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 from engine import Channel, InboundCommand
 
 
@@ -21,6 +22,11 @@ class FileChannel(Channel):
         path = os.path.join(self.outbox_dir, f"{user_addr}.txt")
         with open(path, "a") as f: f.write(self.format_alerts(alerts) + "\n" + "="*60 + "\n")
         return True
+    def push_message(self, user_addr, subject, text, html=None):
+        """预渲染文档(日报/周报/提醒)原样落 outbox/<user>.txt; html 不落文件(纯文本足够留痕)。"""
+        path = os.path.join(self.outbox_dir, f"{user_addr}.txt")
+        with open(path, "a") as f: f.write(f"# {subject}\n{text}\n" + "="*60 + "\n")
+        return True
 
 
 class EmailChannel(Channel):
@@ -28,16 +34,31 @@ class EmailChannel(Channel):
     name = "email"
     def receive(self): return []   # v1 不收信(订阅走网页表单/其他通道)
     def capabilities(self): return {"receive": False, "push": True, "realtime": True}
+    def configured(self):
+        """SMTP 凭证(SMTP_HOST/USER/PASS)是否齐备; 缺则 notify 降级 FileChannel 落 outbox。"""
+        return bool(os.getenv("SMTP_HOST") and os.getenv("SMTP_USER") and os.getenv("SMTP_PASS"))
+    def _send(self, user_addr, subject, msg):
+        user = os.getenv("SMTP_USER")
+        msg["Subject"] = subject; msg["From"] = user; msg["To"] = user_addr
+        with smtplib.SMTP_SSL(os.getenv("SMTP_HOST"), int(os.getenv("SMTP_PORT", "465"))) as s:
+            s.login(user, os.getenv("SMTP_PASS")); s.sendmail(user, [user_addr], msg.as_string())
+        return True
     def push(self, user_addr, alerts):
-        host = os.getenv("SMTP_HOST"); user = os.getenv("SMTP_USER"); pw = os.getenv("SMTP_PASS")
-        if not (host and user and pw):
+        if not self.configured():
             print(f"[email] 未配置 SMTP(SMTP_HOST/USER/PASS); 将发给 {user_addr} 的 {len(alerts)} 条预览:")
             print(self.format_alerts(alerts)[:300]); return False   # 干跑
-        msg = MIMEText(self.format_alerts(alerts), "plain", "utf-8")
-        msg["Subject"] = f"跨境情报雷达 · {len(alerts)} 条新动态"; msg["From"] = user; msg["To"] = user_addr
-        with smtplib.SMTP_SSL(host, int(os.getenv("SMTP_PORT", "465"))) as s:
-            s.login(user, pw); s.sendmail(user, [user_addr], msg.as_string())
-        return True
+        return self._send(user_addr, f"跨境情报雷达 · {len(alerts)} 条新动态",
+                          MIMEText(self.format_alerts(alerts), "plain", "utf-8"))
+    def push_message(self, user_addr, subject, text, html=None):
+        """预渲染文档: 有 html 时发 multipart/alternative(纯文本+HTML 双格式), 否则纯文本。"""
+        if not self.configured():
+            print(f"[email] 未配置 SMTP -> 干跑; 给 {user_addr}: {subject}"); return False
+        if html:
+            msg = MIMEMultipart("alternative")
+            msg.attach(MIMEText(text, "plain", "utf-8")); msg.attach(MIMEText(html, "html", "utf-8"))
+        else:
+            msg = MIMEText(text, "plain", "utf-8")
+        return self._send(user_addr, subject, msg)
 
 
 class FeishuChannel(Channel):

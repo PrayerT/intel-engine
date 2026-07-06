@@ -1,0 +1,14 @@
+[Unit]
+Description=Intel Digest Scheduler (daily/weekly reports + Tier2 alerts dispatch)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/root/intel-engine
+# -u: 关闭块缓冲, 日志实时落 journald(与 intel-ingest/intel-web 一致)
+ExecStart=/usr/bin/python3 -u /root/intel-engine/digest_daemon.py
+Restart=always
+RestartSec=30
+SyslogIdentifier=intel-digest
+
+[Install]
+WantedBy=multi-user.target

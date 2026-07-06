@@ -24,6 +24,13 @@ if [ -f intel-ingest.service ] && ! cmp -s intel-ingest.service /etc/systemd/sys
 fi
 systemctl restart intel-ingest
 
+if [ -f intel-digest.service ] && ! cmp -s intel-digest.service /etc/systemd/system/intel-digest.service; then
+  cp intel-digest.service /etc/systemd/system/intel-digest.service
+  systemctl daemon-reload; systemctl enable intel-digest >/dev/null 2>&1
+  echo "  intel-digest 单元已更新"
+fi
+systemctl restart intel-digest
+
 echo "[3/3] 验证..."
 if systemctl is-active --quiet intel-web; then
   echo "  ✅ intel-web 运行中 (MainPID=$(systemctl show -p MainPID --value intel-web))"
