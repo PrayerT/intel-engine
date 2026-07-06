@@ -19,9 +19,9 @@ SUBS_DB = os.path.join(BASE, "subs.db")
 DIST = os.path.join(BASE, "dist")  # React 构建产物(SPA);存在则托管,否则回退旧 HTML 渲染
 
 def db():
-    c = sqlite3.connect(DB, timeout=8); c.row_factory = sqlite3.Row; return c
+    c = sqlite3.connect(DB, timeout=30); c.row_factory = sqlite3.Row; return c
 def sdb():
-    c = sqlite3.connect(SUBS_DB, timeout=8); c.row_factory = sqlite3.Row; return c
+    c = sqlite3.connect(SUBS_DB, timeout=30); c.row_factory = sqlite3.Row; return c
 
 def _ensure_schema():
     """幂等迁移: web 不实例化 Store, 故启动时自补 items.raw + subs 新列 + entitlements 表。"""
@@ -126,11 +126,16 @@ def get_tier(email):
         return "free"
 
 def set_tier(email, tier="paid"):
-    """开通/变更套餐(验证期: 前端「模拟支付成功」即调用 -> 真正写 entitlements)。幂等。
-    注意: 验证期无支付校验, 任意邮箱皆可开通; 正式收费前须接真实支付回执再放行。"""
+    """开通/变更套餐(运营在联系用户人工核实后, 经 /api/upgrade 手动开通)。幂等。
+    注意: 本函数自身不做鉴权, 鉴权在 /api/upgrade 路由层做(见 _admin_authorized); 正式收费前须接真实支付回执再放行。"""
     c = sdb()
     c.execute("INSERT OR REPLACE INTO entitlements(user_addr,tier,ts) VALUES(?,?,?)", (email, tier, time.time()))
     c.commit(); c.close()
+
+def _admin_authorized(provided):
+    """校验管理员令牌(运营手动开通用)。ADMIN_TOKEN 未配置时一律拒绝(fail closed), 防止误开成公网可自助开通。"""
+    tok = os.environ.get("ADMIN_TOKEN", "")
+    return bool(tok) and provided == tok
 
 def get_seen(sub_id):
     """该订阅上次被真正打开 Dashboard 的时刻;无记录 → None。"""
@@ -906,8 +911,11 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 self._send(500, page("出错", f"<section class=hero><h1>保存失败</h1><p>{html.escape(str(e)[:80])}</p></section>")); return
             self._send(200, "<!doctype html><meta charset=utf-8><meta http-equiv=refresh content='0;url=/dashboard?email=" + urllib.parse.quote(email) + "'>")
-        elif self.path == "/api/upgrade":   # 验证期「模拟支付成功」-> 真正开通(form-urlencoded 简单请求, 免 CORS 预检)
+        elif self.path == "/api/upgrade":   # 运营人工核实后手动开通(需 ADMIN_TOKEN, 公网不可自助开通)
             ln = int(self.headers.get("Content-Length", 0)); d = urllib.parse.parse_qs(self.rfile.read(ln).decode("utf-8"))
+            token = d.get("token", [""])[0] or self.headers.get("X-Admin-Token", "")
+            if not _admin_authorized(token):
+                self._send(403, json.dumps({"ok": False, "error": "forbidden"}), "application/json"); return
             email = d.get("email", [""])[0].strip()
             if not (email and "@" in email):
                 self._send(400, json.dumps({"ok": False, "error": "invalid_email"}), "application/json"); return

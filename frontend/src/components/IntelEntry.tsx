@@ -45,7 +45,7 @@ export function IntelEntry({
           <span className="text-ink">{it.title}</span>
         )}
       </h3>
-      <div className="text-[12.5px] text-brand font-medium mb-1.5">关键事实:{it.fact}</div>
+      {it.fact && <div className="text-[12.5px] text-brand font-medium mb-1.5">关键事实:{it.fact}</div>}
       {!free && <p className="text-[13px] text-muted max-w-[64ch]">{it.summary}</p>}
       <div className="flex justify-between items-center mt-2 font-mono text-[11.5px] text-faint">
         {free ? (

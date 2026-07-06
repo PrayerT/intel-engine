@@ -46,16 +46,6 @@ export async function subscribe(email: string, sentences: string[], regions: str
   })
 }
 
-/** 验证期「模拟支付成功」:真正写后端 entitlements=paid(form-urlencoded 简单请求,避免 CORS 预检)。 */
-export async function upgrade(email: string): Promise<void> {
-  const body = new URLSearchParams({ email })
-  await fetch(API_BASE + '/api/upgrade', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString(),
-  })
-}
-
 export interface RequirementsData {
   exists: boolean
   sentences: string[]

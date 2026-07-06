@@ -1,9 +1,8 @@
 import { useNavigate } from 'react-router-dom'
-import { Check, X, ArrowLeft, ArrowRight } from '@phosphor-icons/react'
+import { Check, X, ArrowLeft, ChatCircleDots } from '@phosphor-icons/react'
 import { Header } from '../components/Header'
 import { Reveal } from '../components/Reveal'
-import { PRICING, PRICE } from '../data/site'
-import { upgrade } from '../lib/api'
+import { PRICING, PRICE, CONTACT_WECHAT } from '../data/site'
 
 function Val({ v }: { v: string | boolean }) {
   if (typeof v === 'boolean')
@@ -85,24 +84,16 @@ export function UpgradePage() {
                 ))}
               </ul>
 
-              {/* 假收款 */}
-              <div className="mt-7 flex items-center gap-4">
-                <div className="w-[88px] h-[88px] shrink-0 rounded-[12px] bg-mist border border-line flex items-center justify-center text-center font-mono text-[10px] text-faint leading-tight">
-                  微信/支付宝
-                  <br />演示码
+              {/* 联系开通:人工核实后由运营开通,不做自助支付 */}
+              <div className="mt-7 rounded-[14px] bg-mist border border-line p-5 flex items-center gap-4">
+                <div className="w-11 h-11 shrink-0 rounded-full bg-brand/10 flex items-center justify-center">
+                  <ChatCircleDots size={20} weight="fill" className="text-brand" />
                 </div>
                 <div className="flex-1">
-                  <button
-                    onClick={async () => {
-                      const email = typeof window !== 'undefined' ? window.localStorage.getItem('intelEmail') || '' : ''
-                      if (email) { try { await upgrade(email) } catch { /* 验证期容错: 失败也跳转, Dashboard 仍按后端真实 tier 渲染 */ } }
-                      nav('/dashboard?upgraded=1')
-                    }}
-                    className="w-full inline-flex items-center justify-center gap-1.5 bg-brand text-white font-medium py-3 rounded-full transition-colors hover:bg-brandh cursor-pointer"
-                  >
-                    模拟支付成功 <ArrowRight size={15} weight="bold" />
-                  </button>
-                  <p className="text-[10.5px] text-faint text-center mt-2">演示环境 · 点击即模拟收款并开通</p>
+                  <div className="text-[13.5px] font-medium text-ink mb-0.5">联系开通专业版</div>
+                  <div className="text-[12px] text-muted">
+                    添加微信 <span className="font-mono text-brand">{CONTACT_WECHAT}</span>,人工核实后开通
+                  </div>
                 </div>
               </div>
             </div>

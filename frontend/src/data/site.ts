@@ -1,5 +1,8 @@
 export const PRICE = { monthly: 199, anchor: 399 }
 
+/** 人工开通联系方式(占位微信号,后续替换为真实运营账号即可)。 */
+export const CONTACT_WECHAT = 'intel-sentinel'
+
 export const AI_ASSIST = {
   intent: '推测你在评估鞋类进入墨西哥市场的关税与合规风险。',
   terms: ['反倾销税', '原产地证', 'HS 6403', 'IMMEX 暂时进口', 'OXXO 支付', '清关代理'],
@@ -15,7 +18,7 @@ export const FEATURES = [
 export const STEPS = [
   { n: '01', t: '订阅你的关键词', d: '一个种子词即可。' },
   { n: '02', t: 'AI 按可信度分层查信源', d: '官方 > 权威媒体 > 地方 > 自媒体,探活验证。' },
-  { n: '03', t: '历史回填 + 实时监测', d: '命中即进看板,新增自动提醒。' },
+  { n: '03', t: '历史回填 + 实时监测', d: '命中即进看板,工作日简报推送,关键事件当日提醒。' },
 ]
 
 export interface PriceRow { cap: string; free: string | boolean; pro: string | boolean }
@@ -24,7 +27,7 @@ export const PRICING: PriceRow[] = [
   { cap: '关联分析(情报脉络)', free: false, pro: '跨条关联' },
   { cap: '政策时间轴', free: false, pro: '完整里程碑 + 走势研判' },
   { cap: '按可信度排序 / 只看官方以上', free: false, pro: true },
-  { cap: '监测心跳 + 新增推送', free: '基础', pro: '优先' },
+  { cap: '监测心跳 + 新增推送', free: '标题级·自助查看', pro: '工作日日简报 + 关键事件当日提醒' },
 ]
 
 /** "定制你自己的主页" 输入关键词后,AI 实时联想出的监测方向(脑暴关键词集)。 */

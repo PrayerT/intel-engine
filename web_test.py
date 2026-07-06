@@ -44,6 +44,17 @@ def test_new_and_age_first_visit_no_new():
     assert cnt == 0 and all(not v["isNew"] for v in out.values())
     assert all(v["ageDays"] == 0 for v in out.values())
 
+def test_admin_authorized(monkeypatch):
+    monkeypatch.delenv("ADMIN_TOKEN", raising=False)
+    assert web._admin_authorized("whatever") is False  # 未配置 ADMIN_TOKEN -> fail closed, 一律拒绝
+    assert web._admin_authorized("") is False
+
+    monkeypatch.setenv("ADMIN_TOKEN", "s3cr3t")
+    assert web._admin_authorized("s3cr3t") is True
+    assert web._admin_authorized("wrong") is False
+    assert web._admin_authorized("") is False
+
+
 def test_fmt_ago():
     now = 1_000_000.0
     assert web._fmt_ago(None, now) == "监测中"
